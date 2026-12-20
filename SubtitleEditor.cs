@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.2.3";
+        public const string Version = "1.3.0";
     }
 
     // ---------------- 数据模型 ----------------
@@ -415,6 +415,11 @@ namespace SubtitleEditor
         private MenuStrip menu;
         private ToolStrip toolstrip;
         private SplitContainer _split;
+        private SplitContainer _cmp;
+        private ListView lv2;
+        private Label lblCompare, lblHint;
+        private SubtitleFile _file2 = null;
+        private bool _syncGuard = false;
         private Panel _preview;
         private string _lastDir = null;
 
@@ -435,6 +440,16 @@ namespace SubtitleEditor
             KeyDown += MainForm_KeyDown;
             FormClosing += MainForm_FormClosing;
             RefreshList();
+            Load += delegate
+            {
+                // 左右对比分栏初始为各占一半（此时控件已有尺寸，才能设最小宽度和分栏位置）
+                if (_cmp != null && _cmp.Width > 520)
+                {
+                    _cmp.Panel1MinSize = 250;
+                    _cmp.Panel2MinSize = 250;
+                    _cmp.SplitterDistance = _cmp.Width / 2;
+                }
+            };
 
             // 支持从资源管理器拖拽字幕文件到窗口打开
             AllowDrop = true;
@@ -482,6 +497,9 @@ namespace SubtitleEditor
             mConv.DropDownItems.Add(Mi("转存为 WebVTT...", Keys.None, delegate { DoSaveAs("vtt"); }));
             mFile.DropDownItems.Add(mConv);
             mFile.DropDownItems.Add(new ToolStripSeparator());
+            mFile.DropDownItems.Add(Mi("打开对比字幕(&C)...", Keys.Control | Keys.Shift | Keys.O, OpenCompare));
+            mFile.DropDownItems.Add(Mi("关闭对比字幕", Keys.None, CloseCompare));
+            mFile.DropDownItems.Add(new ToolStripSeparator());
             mFile.DropDownItems.Add(Mi("退出(&X)", Keys.None, delegate { Close(); }));
 
             ToolStripMenuItem mEdit = new ToolStripMenuItem("编辑(&E)");
@@ -501,7 +519,7 @@ namespace SubtitleEditor
             mHelp.DropDownItems.Add(Mi("关于", Keys.None, delegate
             {
                 MessageBox.Show(this,
-                    "字幕编辑器 v" + AppInfo.Version + "\n支持 SRT / ASS / SSA / VTT\n\n编辑：插入、删除、拆分、合并、排序、重叠检查、整体/选中时间平移。\n保存时保持原文件编码（UTF-8 / GBK / UTF-16）。",
+                    "字幕编辑器 v" + AppInfo.Version + "\n支持 SRT / ASS / SSA / VTT\n\n编辑：插入、删除、拆分、合并、排序、重叠检查、整体/选中时间平移。\n对比：左右分栏打开两个字幕，独立滚动，自动定位时间最接近的行。\n保存时保持原文件编码（UTF-8 / GBK / UTF-16）。",
                     "关于", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }));
 
@@ -533,6 +551,8 @@ namespace SubtitleEditor
             conv.DropDownItems.Add(new ToolStripMenuItem("转存为 ASS/SSA...", null, delegate { DoSaveAs("ass"); }));
             conv.DropDownItems.Add(new ToolStripMenuItem("转存为 WebVTT...", null, delegate { DoSaveAs("vtt"); }));
             toolstrip.Items.Add(conv);
+            toolstrip.Items.Add(Tb("打开对比", OpenCompare));
+            toolstrip.Items.Add(Tb("关闭对比", CloseCompare));
             toolstrip.Items.Add(new ToolStripSeparator());
             toolstrip.Items.Add(Tb("插入", InsertCue));
             toolstrip.Items.Add(Tb("删除", DeleteCue));
@@ -584,7 +604,52 @@ namespace SubtitleEditor
             lv.SelectedIndexChanged += Lv_SelectedIndexChanged;
             lv.KeyDown += Lv_KeyDown;
             lv.DoubleClick += delegate { txtText.Focus(); };
-            split.Panel1.Controls.Add(lv);
+
+            // 上半部分：左右对比容器（两个列表各自独立滚动）
+            _cmp = new SplitContainer
+            {
+                Dock = DockStyle.Fill,
+                Orientation = Orientation.Vertical
+            };
+            split.Panel1.Controls.Add(_cmp);
+            _cmp.Panel1.Controls.Add(lv);
+
+            Panel rightBox = new Panel { Dock = DockStyle.Fill };
+            lblCompare = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 24,
+                Text = "对比：未打开（工具栏【打开对比】或 Ctrl+Shift+O）",
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(6, 0, 0, 0),
+                BackColor = Color.FromArgb(235, 235, 235),
+                ForeColor = Color.DimGray
+            };
+            lblHint = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = "打开第二个字幕后在此对比显示\n\n左右两栏可分别上下滚动\n选中一行会自动定位另一栏时间最接近的行",
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = Color.Gray
+            };
+            lv2 = new ListView
+            {
+                Dock = DockStyle.Fill,
+                View = View.Details,
+                FullRowSelect = true,
+                GridLines = true,
+                HideSelection = false,
+                Visible = false
+            };
+            lv2.Columns.Add("#", 55);
+            lv2.Columns.Add("开始", 100);
+            lv2.Columns.Add("结束", 100);
+            lv2.Columns.Add("文本", 600);
+            lv2.SelectedIndexChanged += Lv2_SelectedIndexChanged;
+            rightBox.Controls.Add(lv2);
+            rightBox.Controls.Add(lblCompare);
+            rightBox.Controls.Add(lblHint);
+            _cmp.Panel2.Controls.Add(rightBox);
 
             // 下方编辑面板
             Panel detail = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 6) };
@@ -898,6 +963,7 @@ namespace SubtitleEditor
         void Lv_SelectedIndexChanged(object sender, EventArgs e)
         {
             LoadDetail();
+            SyncHighlight(1);
         }
 
         void LoadDetail()
@@ -1034,6 +1100,119 @@ namespace SubtitleEditor
             Text = "字幕编辑器 v" + AppInfo.Version + " - 新建 (SRT)";
             lblFile.Text = "新建字幕";
             RefreshList();
+        }
+
+        // ---------- 对比功能 ----------
+        void OpenCompare(object sender, EventArgs e)
+        {
+            using (OpenFileDialog ofd = new OpenFileDialog())
+            {
+                ofd.Filter = "字幕文件|*.srt;*.ass;*.ssa;*.vtt|所有文件|*.*";
+                ofd.Title = "打开对比字幕";
+                if (!string.IsNullOrEmpty(_lastDir) && Directory.Exists(_lastDir))
+                    ofd.InitialDirectory = _lastDir;
+                if (ofd.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    Encoding enc; bool bom;
+                    string content = SubtitleIO.DetectAndRead(ofd.FileName, out enc, out bom);
+                    SubtitleFile f = SubtitleIO.Parse(ofd.FileName, content);
+                    f.Encoding = enc; f.HasBom = bom;
+                    _file2 = f;
+                    _lastDir = Path.GetDirectoryName(ofd.FileName);
+                    FillList2();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "打开对比字幕失败：" + ex.Message, "字幕编辑器",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        void CloseCompare(object sender, EventArgs e)
+        {
+            if (_file2 == null) return;
+            _file2 = null;
+            lv2.Items.Clear();
+            FillList2();
+        }
+
+        void FillList2()
+        {
+            bool has = _file2 != null;
+            lv2.BeginUpdate();
+            lv2.Items.Clear();
+            if (has)
+            {
+                for (int i = 0; i < _file2.Cues.Count; i++)
+                {
+                    Cue c = _file2.Cues[i];
+                    ListViewItem it = new ListViewItem((i + 1).ToString());
+                    it.SubItems.Add(T.Fmt(_file2, c.Start));
+                    it.SubItems.Add(T.Fmt(_file2, c.End));
+                    it.SubItems.Add(FirstLine(c.Text));
+                    it.Tag = i;
+                    lv2.Items.Add(it);
+                }
+            }
+            lv2.EndUpdate();
+            lv2.Visible = has;
+            lblHint.Visible = !has;
+            lblCompare.Text = has
+                ? string.Format("对比：{0}（{1} 条）", Path.GetFileName(_file2.FilePath), _file2.Cues.Count)
+                : "对比：未打开（工具栏【打开对比】或 Ctrl+Shift+O）";
+            UpdateStatus();
+        }
+
+        void Lv2_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (_syncGuard) return;
+            SyncHighlight(2);
+        }
+
+        // 选中一栏时，另一栏自动定位到开始时间最接近的行
+        void SyncHighlight(int from)
+        {
+            if (_file == null || _file2 == null) return;
+            if (from == 1)
+            {
+                int i = SelectedIndex();
+                if (i < 0) return;
+                int j = NearestIn(_file2.Cues, _file.Cues[i].Start);
+                if (j < 0) return;
+                if (lv2.SelectedItems.Count == 1 && (int)lv2.SelectedItems[0].Tag == j) return;
+                _syncGuard = true;
+                lv2.Items[j].Selected = true;
+                lv2.Items[j].EnsureVisible();
+                _syncGuard = false;
+            }
+            else
+            {
+                if (lv2.SelectedItems.Count != 1) return;
+                object tag = lv2.SelectedItems[0].Tag;
+                int j = tag is int ? (int)tag : -1;
+                if (j < 0) return;
+                int i = NearestIn(_file.Cues, _file2.Cues[j].Start);
+                if (i < 0) return;
+                if (lv.SelectedItems.Count == 1 && (int)lv.SelectedItems[0].Tag == i) return;
+                _syncGuard = true;
+                lv.Items[i].Selected = true;
+                lv.Items[i].EnsureVisible();
+                _syncGuard = false;
+            }
+        }
+
+        static int NearestIn(List<Cue> list, long t)
+        {
+            int best = -1; long bestd = long.MaxValue;
+            for (int k = 0; k < list.Count; k++)
+            {
+                long d = list[k].Start - t;
+                if (d < 0) d = -d;
+                if (d < bestd) { bestd = d; best = k; }
+            }
+            return best;
         }
 
         void OpenFile(object sender, EventArgs e)
@@ -1295,9 +1474,15 @@ namespace SubtitleEditor
 
         void UpdateStatus()
         {
-            if (_file == null) { lblStatus.Text = ""; return; }
-            lblStatus.Text = string.Format("{0} 条字幕  {1}  {2}",
-                _file.Cues.Count, _file.Format.ToUpper(), _file.Dirty ? "● 已修改" : "已保存");
+            string main = "";
+            if (_file != null)
+                main = string.Format("{0} 条字幕  {1}  {2}",
+                    _file.Cues.Count, _file.Format.ToUpper(), _file.Dirty ? "● 已修改" : "已保存");
+            string cmp = _file2 != null
+                ? string.Format("  |  对比：{0}（{1} 条）",
+                    Path.GetFileName(_file2.FilePath), _file2.Cues.Count)
+                : "";
+            lblStatus.Text = main + cmp;
         }
 
         void MainForm_FormClosing(object sender, FormClosingEventArgs e)
