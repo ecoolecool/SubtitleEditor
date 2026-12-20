@@ -1,4 +1,4 @@
-﻿# release.ps1 —— 更新版本号、重新编译、自动提交并推送到 GitHub
+# release.ps1 —— 更新版本号、重新编译、自动提交并推送到 GitHub
 # 用法: .\release.ps1 -Version 1.0.1          （指定新版本号）
 #       .\release.ps1                          （自动递增修订号 patch）
 param(
@@ -50,13 +50,14 @@ Write-Host "编译成功" -ForegroundColor Green
 
 # 5. 提交并推送
 Set-Location $dir
+$ErrorActionPreference = "Continue"  # git 的进度信息走 stderr，避免被当成异常中断
 git add -A
 git commit -m "release: v$Version" | Out-Null
 git tag "v$Version" 2>$null
-git push origin main 2>&1 | Out-Null
+git push origin main 2>$null
 if ($LASTEXITCODE -ne 0) {
     Write-Host "推送失败，请检查网络或凭据" -ForegroundColor Red
     exit 1
 }
-git push origin "v$Version" 2>&1 | Out-Null
+git push origin "v$Version" 2>$null | Out-Null
 Write-Host "已发布 v$Version 并同步到 GitHub: https://github.com/ecoolecool/SubtitleEditor" -ForegroundColor Green
