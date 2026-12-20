@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.0.1";
+        public const string Version = "1.1.0";
     }
 
     // ---------------- 数据模型 ----------------
@@ -332,6 +332,75 @@ namespace SubtitleEditor
         }
     }
 
+    // ---------------- 便携配置 ----------------
+
+    // 绿色/便携版：设置保存在 exe 同目录的 subtitleeditor.ini，
+    // 不写注册表、不写用户目录，可放 U 盘或任意文件夹直接使用。
+    static class PortableConfig
+    {
+        static string IniPath
+        {
+            get { return Path.Combine(Application.StartupPath, "subtitleeditor.ini"); }
+        }
+
+        public static string Get(string key, string def)
+        {
+            try
+            {
+                if (!File.Exists(IniPath)) return def;
+                foreach (string line in File.ReadAllLines(IniPath))
+                {
+                    int idx = line.IndexOf('=');
+                    if (idx > 0 && line.Substring(0, idx).Trim() == key)
+                        return line.Substring(idx + 1).Trim();
+                }
+            }
+            catch { }
+            return def;
+        }
+
+        public static void Set(string key, string value)
+        {
+            try
+            {
+                Dictionary<string, string> all = ReadAll();
+                all[key] = value;
+                WriteAll(all);
+            }
+            catch { }
+        }
+
+        static Dictionary<string, string> ReadAll()
+        {
+            Dictionary<string, string> dict = new Dictionary<string, string>();
+            try
+            {
+                if (!File.Exists(IniPath)) return dict;
+                foreach (string line in File.ReadAllLines(IniPath))
+                {
+                    int idx = line.IndexOf('=');
+                    if (idx > 0)
+                    {
+                        string k = line.Substring(0, idx).Trim();
+                        if (k.Length > 0 && !dict.ContainsKey(k))
+                            dict[k] = line.Substring(idx + 1).Trim();
+                    }
+                }
+            }
+            catch { }
+            return dict;
+        }
+
+        static void WriteAll(Dictionary<string, string> dict)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("; SubtitleEditor 便携版配置（自动生成，可安全删除）");
+            foreach (KeyValuePair<string, string> kv in dict)
+                sb.AppendLine(kv.Key + "=" + kv.Value);
+            File.WriteAllText(IniPath, sb.ToString(), new UTF8Encoding(false));
+        }
+    }
+
     // ---------------- 主界面 ----------------
 
     public class MainForm : Form
@@ -345,6 +414,8 @@ namespace SubtitleEditor
         private ToolStripStatusLabel lblStatus, lblFile;
         private MenuStrip menu;
         private ToolStrip toolstrip;
+        private SplitContainer _split;
+        private string _lastDir = null;
 
         public MainForm()
         {
@@ -358,6 +429,7 @@ namespace SubtitleEditor
             BuildToolbar();
             BuildBody();
             BuildStatus();
+            LoadConfig();
 
             KeyDown += MainForm_KeyDown;
             FormClosing += MainForm_FormClosing;
@@ -453,6 +525,7 @@ namespace SubtitleEditor
                 SplitterDistance = 380
             };
             split.Panel2MinSize = 140;
+            _split = split;
 
             lv = new ListView
             {
@@ -672,6 +745,7 @@ namespace SubtitleEditor
                 SubtitleFile f = SubtitleIO.Parse(path, content);
                 f.Encoding = enc; f.HasBom = bom;
                 _file = f;
+                _lastDir = Path.GetDirectoryName(path);
                 Text = "字幕编辑器 v" + AppInfo.Version + " - " + Path.GetFileName(path);
                 lblFile.Text = path;
                 RefreshList();
@@ -711,6 +785,8 @@ namespace SubtitleEditor
             {
                 ofd.Filter = "字幕文件|*.srt;*.ass;*.ssa;*.vtt|所有文件|*.*";
                 ofd.Title = "打开字幕文件";
+                if (!string.IsNullOrEmpty(_lastDir) && Directory.Exists(_lastDir))
+                    ofd.InitialDirectory = _lastDir;
                 if (ofd.ShowDialog(this) != DialogResult.OK) return;
                 try
                 {
@@ -719,6 +795,7 @@ namespace SubtitleEditor
                     SubtitleFile f = SubtitleIO.Parse(ofd.FileName, content);
                     f.Encoding = enc; f.HasBom = bom;
                     _file = f;
+                    _lastDir = Path.GetDirectoryName(ofd.FileName);
                     Text = "字幕编辑器 v" + AppInfo.Version + " - " + Path.GetFileName(ofd.FileName);
                     lblFile.Text = ofd.FileName;
                     RefreshList();
@@ -765,6 +842,8 @@ namespace SubtitleEditor
                 sfd.FileName = string.IsNullOrEmpty(_file.FilePath)
                     ? "subtitle" + defExt : Path.GetFileName(_file.FilePath);
                 sfd.Title = "另存为";
+                if (!string.IsNullOrEmpty(_lastDir) && Directory.Exists(_lastDir))
+                    sfd.InitialDirectory = _lastDir;
                 if (sfd.ShowDialog(this) != DialogResult.OK) return false;
                 try
                 {
@@ -785,6 +864,7 @@ namespace SubtitleEditor
                     }
                     SubtitleIO.WriteWithEncoding(_file.FilePath, content, outEnc, outBom);
                     _file.Dirty = false;
+                    _lastDir = Path.GetDirectoryName(_file.FilePath);
                     Text = "字幕编辑器 v" + AppInfo.Version + " - " + Path.GetFileName(_file.FilePath);
                     lblFile.Text = _file.FilePath;
                     RefreshList();
@@ -949,7 +1029,59 @@ namespace SubtitleEditor
 
         void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (!ConfirmDiscard()) e.Cancel = true;
+            if (!ConfirmDiscard()) { e.Cancel = true; return; }
+            SaveConfig();
+        }
+
+        // ---------- 便携配置（exe 同目录 ini） ----------
+        void LoadConfig()
+        {
+            try
+            {
+                int x, y, w, h;
+                if (int.TryParse(PortableConfig.Get("WinX", ""), out x) &&
+                    int.TryParse(PortableConfig.Get("WinY", ""), out y) &&
+                    int.TryParse(PortableConfig.Get("WinW", ""), out w) &&
+                    int.TryParse(PortableConfig.Get("WinH", ""), out h))
+                {
+                    Rectangle vs = SystemInformation.VirtualScreen;
+                    if (x >= vs.Left && x < vs.Right && y >= vs.Top && y < vs.Bottom &&
+                        w >= 400 && h >= 300)
+                    {
+                        StartPosition = FormStartPosition.Manual;
+                        Bounds = new Rectangle(x, y, w, h);
+                    }
+                }
+                int sd;
+                if (int.TryParse(PortableConfig.Get("SplitDist", ""), out sd) && _split != null)
+                {
+                    int max = _split.Height - _split.Panel2MinSize - 10;
+                    _split.SplitterDistance = Math.Max(100, Math.Min(sd, max));
+                }
+                int shift;
+                if (int.TryParse(PortableConfig.Get("ShiftMs", ""), out shift))
+                {
+                    nudShift.Value = Math.Min(nudShift.Maximum, Math.Max(nudShift.Minimum, shift));
+                }
+                string dir = PortableConfig.Get("LastDir", "");
+                if (Directory.Exists(dir)) _lastDir = dir;
+            }
+            catch { }
+        }
+
+        void SaveConfig()
+        {
+            try
+            {
+                PortableConfig.Set("WinX", Left.ToString());
+                PortableConfig.Set("WinY", Top.ToString());
+                PortableConfig.Set("WinW", Width.ToString());
+                PortableConfig.Set("WinH", Height.ToString());
+                if (_split != null) PortableConfig.Set("SplitDist", _split.SplitterDistance.ToString());
+                PortableConfig.Set("ShiftMs", ((int)nudShift.Value).ToString());
+                if (!string.IsNullOrEmpty(_lastDir)) PortableConfig.Set("LastDir", _lastDir);
+            }
+            catch { }
         }
     }
 

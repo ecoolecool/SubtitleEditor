@@ -48,6 +48,20 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host "编译成功" -ForegroundColor Green
 
+# 4.5 生成绿色便携压缩包（exe + README，解压即用）
+$dist = Join-Path $dir "dist"
+New-Item -ItemType Directory -Force -Path $dist | Out-Null
+$zip = Join-Path $dist "SubtitleEditor-v$Version-portable.zip"
+if (Test-Path $zip) { Remove-Item $zip -Force }
+$stage = Join-Path $env:TEMP ("SubtitleEditor-v$Version-pkg")
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+Copy-Item $exe $stage
+Copy-Item (Join-Path $dir "README.md") $stage
+Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
+Remove-Item $stage -Recurse -Force
+Write-Host "便携包已生成: $zip" -ForegroundColor Green
+
 # 5. 提交并推送
 Set-Location $dir
 $ErrorActionPreference = "Continue"  # git 的进度信息走 stderr，避免被当成异常中断
