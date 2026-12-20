@@ -10,6 +10,12 @@ using System.Windows.Forms;
 
 namespace SubtitleEditor
 {
+    // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
+    public static class AppInfo
+    {
+        public const string Version = "1.0.0";
+    }
+
     // ---------------- 数据模型 ----------------
 
     public class Cue
@@ -342,7 +348,7 @@ namespace SubtitleEditor
 
         public MainForm()
         {
-            Text = "字幕编辑器";
+            Text = "字幕编辑器 v" + AppInfo.Version;
             Size = new Size(1000, 700);
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("Microsoft YaHei UI", 9F);
@@ -387,7 +393,7 @@ namespace SubtitleEditor
             mHelp.DropDownItems.Add(Mi("关于", Keys.None, delegate
             {
                 MessageBox.Show(this,
-                    "字幕编辑器\n支持 SRT / ASS / SSA / VTT\n\n编辑：插入、删除、拆分、合并、排序、重叠检查、整体/选中时间平移。\n保存时保持原文件编码（UTF-8 / GBK / UTF-16）。",
+                    "字幕编辑器 v" + AppInfo.Version + "\n支持 SRT / ASS / SSA / VTT\n\n编辑：插入、删除、拆分、合并、排序、重叠检查、整体/选中时间平移。\n保存时保持原文件编码（UTF-8 / GBK / UTF-16）。",
                     "关于", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }));
 
@@ -666,7 +672,7 @@ namespace SubtitleEditor
                 SubtitleFile f = SubtitleIO.Parse(path, content);
                 f.Encoding = enc; f.HasBom = bom;
                 _file = f;
-                Text = "字幕编辑器 - " + Path.GetFileName(path);
+                Text = "字幕编辑器 v" + AppInfo.Version + " - " + Path.GetFileName(path);
                 lblFile.Text = path;
                 RefreshList();
             }
@@ -693,7 +699,7 @@ namespace SubtitleEditor
             if (!ConfirmDiscard()) return;
             _file = new SubtitleFile();
             _file.Format = "srt";
-            Text = "字幕编辑器 - 新建 (SRT)";
+            Text = "字幕编辑器 v" + AppInfo.Version + " - 新建 (SRT)";
             lblFile.Text = "新建字幕";
             RefreshList();
         }
@@ -713,7 +719,7 @@ namespace SubtitleEditor
                     SubtitleFile f = SubtitleIO.Parse(ofd.FileName, content);
                     f.Encoding = enc; f.HasBom = bom;
                     _file = f;
-                    Text = "字幕编辑器 - " + Path.GetFileName(ofd.FileName);
+                    Text = "字幕编辑器 v" + AppInfo.Version + " - " + Path.GetFileName(ofd.FileName);
                     lblFile.Text = ofd.FileName;
                     RefreshList();
                 }
@@ -779,7 +785,7 @@ namespace SubtitleEditor
                     }
                     SubtitleIO.WriteWithEncoding(_file.FilePath, content, outEnc, outBom);
                     _file.Dirty = false;
-                    Text = "字幕编辑器 - " + Path.GetFileName(_file.FilePath);
+                    Text = "字幕编辑器 v" + AppInfo.Version + " - " + Path.GetFileName(_file.FilePath);
                     lblFile.Text = _file.FilePath;
                     RefreshList();
                     return true;
