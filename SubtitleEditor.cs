@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.3.10";
+        public const string Version = "1.3.11";
     }
 
     // ---------------- 数据模型 ----------------
@@ -1371,13 +1371,21 @@ namespace SubtitleEditor
         // ---------- 查找 / 替换 ----------
         FindReplaceDialog _frd;
 
+        // 主窗口开始退出（WinForms 会先触发被拥有窗体的 FormClosing，
+        // 若对话框此时取消关闭，会连带中止主窗口关闭，导致“无法退出”）
+        bool _appShuttingDown = false;
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0010) _appShuttingDown = true;
+            base.WndProc(ref m);
+        }
+
         void OpenFind(object sender, EventArgs e)
         {
-            if (_frd == null || _frd.IsDisposed)
-            {
-                _frd = new FindReplaceDialog(this);
-                _frd.Show(this);
-            }
+            if (_frd == null || _frd.IsDisposed) _frd = new FindReplaceDialog(this);
+            // 关闭（X）只隐藏对话框，再次点查找必须重新显示，否则看似“没反应”
+            if (!_frd.Visible) _frd.Show(this);
             _frd.SyncScope();
             _frd.BringToFront();
             _frd.txtFind.Focus();
@@ -1583,7 +1591,16 @@ namespace SubtitleEditor
 
         void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (!ConfirmDiscardFor(1) || !ConfirmDiscardFor(2)) { e.Cancel = true; return; }
+            if (!ConfirmDiscardFor(1) || !ConfirmDiscardFor(2))
+            {
+                e.Cancel = true; _appShuttingDown = false; return;
+            }
+            // 随主窗口一起关掉查找对话框，避免残留窗口导致无法正常退出
+            if (_frd != null && !_frd.IsDisposed)
+            {
+                _frd.AppClosing = true;
+                try { _frd.Close(); } catch { }
+            }
             SaveConfig();
         }
 
@@ -1755,6 +1772,10 @@ namespace SubtitleEditor
             Button btnPrev, btnNext, btnOne, btnAll, btnClose;
             Label lblResult;
             int _side = 1;
+            // 主窗口退出时置 true，允许对话框真正关闭（平时 X 只隐藏）
+            public bool AppClosing = false;
+
+
 
             public FindReplaceDialog(MainForm owner)
             {
@@ -1813,8 +1834,13 @@ namespace SubtitleEditor
                 btnOne.Click += delegate { ReplaceOne(); };
                 btnAll.Click += delegate { ReplaceAll(); };
                 btnClose.Click += delegate { ClearMark(); Hide(); };
-                // 点 X 只隐藏，保留已输入的查找/替换内容
-                FormClosing += delegate(object s, FormClosingEventArgs e) { e.Cancel = true; ClearMark(); Hide(); };
+                // 点 X 只隐藏，保留已输入的查找/替换内容；主窗口退出时允许真正关闭
+                FormClosing += delegate(object s, FormClosingEventArgs e)
+                {
+                    // 用户点 X：只隐藏、保留输入内容；主窗口退出时：放行真正关闭
+                    if (AppClosing || Host._appShuttingDown) return;
+                    e.Cancel = true; ClearMark(); Hide();
+                };
             }
 
             string ScopeName { get { return _side == 1 ? "主" : "对比"; } }
