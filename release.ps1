@@ -2,7 +2,8 @@
 # 用法: .\release.ps1 -Version 1.0.1          （指定新版本号）
 #       .\release.ps1                          （自动递增修订号 patch）
 param(
-    [string]$Version = ""
+    [string]$Version = "",
+    [string]$Note = ""   # 可选的发布说明，会写进 GitHub Release 的标题/描述
 )
 
 $ErrorActionPreference = "Stop"
@@ -74,4 +75,33 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 git push origin "v$Version" 2>$null | Out-Null
+
+# 6. 创建 GitHub Release 并上传便携 zip 附件（UTF-8 发送避免中文乱码；失败仅提示，不影响 tag）
+try {
+    $credLines = "protocol=https`nhost=github.com`n" | git credential fill 2>$null
+    $tok = ($credLines | Where-Object { $_ -like "password=*" }) -replace "password=", ""
+    if (-not $tok) {
+        Write-Host "未取得 GitHub 凭据，跳过 Release 创建（tag 已推送）" -ForegroundColor Yellow
+    }
+    else {
+        $h = @{ Authorization = "Bearer $tok"; Accept = "application/vnd.github+json"; "User-Agent" = "subtitle-editor-release" }
+        $title = "v$Version"
+        if ($Note -ne "") { $title += " " + $Note }
+        $body = "绿色便携包见附件（exe + README），解压即用。"
+        if ($Note -ne "") { $body = $Note + "`r`n`r`n" + $body }
+        $payload = @{ tag_name = "v$Version"; name = $title; body = $body } | ConvertTo-Json
+        $pf = Join-Path $env:TEMP "ghrel-$Version.json"
+        [System.IO.File]::WriteAllText($pf, $payload, (New-Object System.Text.UTF8Encoding($false)))
+        $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/ecoolecool/SubtitleEditor/releases" -Method Post -Headers $h -InFile $pf -ContentType "application/json; charset=utf-8"
+        Remove-Item $pf -Force
+        if (Test-Path $zip) {
+            $ha = @{ Authorization = "Bearer $tok"; "User-Agent" = "subtitle-editor-release" }
+            Invoke-RestMethod -Uri "https://uploads.github.com/repos/ecoolecool/SubtitleEditor/releases/$($rel.id)/assets?name=SubtitleEditor-v$Version-portable.zip" -Method Post -Headers $ha -InFile $zip -ContentType "application/octet-stream" | Out-Null
+        }
+        Write-Host "GitHub Release 已创建: $title" -ForegroundColor Green
+    }
+}
+catch {
+    Write-Host "GitHub Release 创建失败（不影响 tag/推送）: $_" -ForegroundColor Yellow
+}
 Write-Host "已发布 v$Version 并同步到 GitHub: https://github.com/ecoolecool/SubtitleEditor" -ForegroundColor Green
