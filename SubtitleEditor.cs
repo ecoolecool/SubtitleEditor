@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.3.3";
+        public const string Version = "1.3.4";
     }
 
     // ---------------- 数据模型 ----------------
@@ -607,6 +607,7 @@ namespace SubtitleEditor
                 Dock = DockStyle.Fill,
                 View = View.Details,
                 FullRowSelect = true,
+                MultiSelect = true,
                 GridLines = true,
                 HideSelection = false
             };
@@ -661,6 +662,7 @@ namespace SubtitleEditor
                 Dock = DockStyle.Fill,
                 View = View.Details,
                 FullRowSelect = true,
+                MultiSelect = true,
                 GridLines = true,
                 HideSelection = false,
                 Visible = false
@@ -1176,6 +1178,7 @@ namespace SubtitleEditor
                 if (j < 0) return;
                 if (lv2.SelectedItems.Count == 1 && (int)lv2.SelectedItems[0].Tag == j) return;
                 _syncGuard = true;
+                ClearSelection(lv2);
                 lv2.Items[j].Selected = true;
                 lv2.Items[j].EnsureVisible();
                 _syncGuard = false;
@@ -1190,6 +1193,7 @@ namespace SubtitleEditor
                 if (i < 0) return;
                 if (lv.SelectedItems.Count == 1 && (int)lv.SelectedItems[0].Tag == i) return;
                 _syncGuard = true;
+                ClearSelection(lv);
                 lv.Items[i].Selected = true;
                 lv.Items[i].EnsureVisible();
                 _syncGuard = false;
@@ -1338,11 +1342,17 @@ namespace SubtitleEditor
             if (side == 1) RefreshList(); else FillList2();
         }
 
+        void ClearSelection(ListView l)
+        {
+            foreach (ListViewItem it in l.Items) it.Selected = false;
+        }
+
         void SelectInList(int side, int idx)
         {
             ListView l = ListOf(side);
             if (idx >= 0 && idx < l.Items.Count)
             {
+                ClearSelection(l);
                 l.Items[idx].Selected = true;
                 l.Items[idx].EnsureVisible();
             }
@@ -1380,11 +1390,21 @@ namespace SubtitleEditor
             int side = _activeSide;
             SubtitleFile f = FileOf(side);
             if (f == null) return;
-            int i = SelIndex(ListOf(side));
-            if (i < 0) return;
-            if (MessageBox.Show(this, "删除第 " + (i + 1) + " 条字幕？", "字幕编辑器",
+            ListView l = ListOf(side);
+            List<int> idxs = new List<int>();
+            foreach (ListViewItem it in l.SelectedItems)
+            {
+                object tag = it.Tag;
+                if (tag is int) idxs.Add((int)tag);
+            }
+            if (idxs.Count == 0) return;
+            idxs.Sort();
+            string msg = idxs.Count == 1
+                ? "删除第 " + (idxs[0] + 1) + " 条字幕？"
+                : "删除选中的 " + idxs.Count + " 条字幕？";
+            if (MessageBox.Show(this, msg, "字幕编辑器",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            f.Cues.RemoveAt(i);
+            for (int k = idxs.Count - 1; k >= 0; k--) f.Cues.RemoveAt(idxs[k]);
             f.Dirty = true;
             RefreshSide(side);
         }
