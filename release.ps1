@@ -1,4 +1,4 @@
-# release.ps1 —— 更新版本号、重新编译、自动提交并推送到 GitHub
+﻿# release.ps1 —— 更新版本号、重新编译、自动提交并推送到 GitHub
 # 用法: .\release.ps1 -Version 1.0.1          （指定新版本号）
 #       .\release.ps1                          （自动递增修订号 patch）
 param(
