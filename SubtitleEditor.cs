@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.3.1";
+        public const string Version = "1.3.2";
     }
 
     // ---------------- 数据模型 ----------------
@@ -417,7 +417,7 @@ namespace SubtitleEditor
         private SplitContainer _split;
         private SplitContainer _cmp;
         private ListView lv2;
-        private Label lblCompare, lblHint;
+        private Label lblCompare, lblHint, lblMain;
         private SubtitleFile _file2 = null;
         private bool _syncGuard = false;
         private Panel _preview;
@@ -621,6 +621,18 @@ namespace SubtitleEditor
             };
             split.Panel1.Controls.Add(_cmp);
             _cmp.Panel1.Controls.Add(lv);
+            // 左栏顶部标题条：与右栏同样式，显示主字幕文件名和条数
+            lblMain = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 24,
+                Text = "主：未打开（把字幕文件拖到本栏，或 Ctrl+O 打开）",
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(6, 0, 0, 0),
+                BackColor = Color.FromArgb(235, 235, 235),
+                ForeColor = Color.DimGray
+            };
+            _cmp.Panel1.Controls.Add(lblMain);
 
             Panel rightBox = new Panel { Dock = DockStyle.Fill };
             lblCompare = new Label
@@ -985,7 +997,23 @@ namespace SubtitleEditor
             }
             LoadDetail();
             _loading = false;
+            UpdateMainHeader();
             UpdateStatus();
+        }
+
+        void UpdateMainHeader()
+        {
+            if (lblMain == null) return;
+            if (_file == null)
+            {
+                lblMain.Text = "主：未打开（把字幕文件拖到本栏，或 Ctrl+O 打开）";
+            }
+            else
+            {
+                string name = string.IsNullOrEmpty(_file.FilePath)
+                    ? "未命名" : Path.GetFileName(_file.FilePath);
+                lblMain.Text = string.Format("主：{0}（{1} 条）", name, _file.Cues.Count);
+            }
         }
 
         static string FirstLine(string text)
