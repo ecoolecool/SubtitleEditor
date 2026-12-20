@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.3.4";
+        public const string Version = "1.3.7";
     }
 
     // ---------------- 数据模型 ----------------
@@ -1496,23 +1496,40 @@ namespace SubtitleEditor
             SubtitleFile f = FileOf(side);
             if (f == null) return;
             long delta = dir * (long)nudShift.Value;
-            int i = SelIndex(ListOf(side));
-            if (i >= 0)
+            ListView l = ListOf(side);
+            List<int> idxs = new List<int>();
+            foreach (ListViewItem it in l.SelectedItems)
             {
-                Cue c = f.Cues[i];
-                c.Start = Math.Max(0, c.Start + delta);
-                c.End = Math.Max(0, c.End + delta);
+                object tag = it.Tag;
+                if (tag is int) idxs.Add((int)tag);
             }
-            else
+            idxs.Sort();
+            if (idxs.Count == 0)
             {
+                // 未选中任何行：整体平移（沿用原有便利行为）
                 foreach (Cue c in f.Cues)
                 {
                     c.Start = Math.Max(0, c.Start + delta);
                     c.End = Math.Max(0, c.End + delta);
                 }
             }
+            else
+            {
+                // 与删除一致：选中哪行平移哪行，多选则平移全部选中行
+                foreach (int i in idxs)
+                {
+                    Cue c = f.Cues[i];
+                    c.Start = Math.Max(0, c.Start + delta);
+                    c.End = Math.Max(0, c.End + delta);
+                }
+            }
             f.Dirty = true;
             RefreshSide(side);
+            if (idxs.Count > 0)
+            {
+                ClearSelection(l);
+                foreach (int i in idxs) if (i < l.Items.Count) l.Items[i].Selected = true;
+            }
         }
 
         void UpdateStatus()
