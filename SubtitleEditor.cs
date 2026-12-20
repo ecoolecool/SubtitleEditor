@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.3.14";
+        public const string Version = "1.3.15";
     }
 
     // ---------------- 数据模型 ----------------
@@ -504,11 +504,6 @@ namespace SubtitleEditor
             mFile.DropDownItems.Add(Mi("打开...(&O)", Keys.Control | Keys.O, OpenFile));
             mFile.DropDownItems.Add(Mi("保存(&S)", Keys.Control | Keys.S, SaveFile));
             mFile.DropDownItems.Add(Mi("另存为...", Keys.Control | Keys.Shift | Keys.S, SaveFileAs));
-            ToolStripMenuItem mConv = new ToolStripMenuItem("格式转换并另存为...");
-            mConv.DropDownItems.Add(Mi("转存为 SRT...", Keys.None, delegate { DoSaveAs("srt"); }));
-            mConv.DropDownItems.Add(Mi("转存为 ASS/SSA...", Keys.None, delegate { DoSaveAs("ass"); }));
-            mConv.DropDownItems.Add(Mi("转存为 WebVTT...", Keys.None, delegate { DoSaveAs("vtt"); }));
-            mFile.DropDownItems.Add(mConv);
             mFile.DropDownItems.Add(new ToolStripSeparator());
             mFile.DropDownItems.Add(Mi("打开对比字幕(&C)...", Keys.Control | Keys.Shift | Keys.O, OpenCompare));
             mFile.DropDownItems.Add(Mi("关闭对比字幕", Keys.None, CloseCompare));
@@ -562,11 +557,6 @@ namespace SubtitleEditor
             toolstrip.Items.Add(Tb("打开", OpenFile));
             toolstrip.Items.Add(Tb("保存", SaveFile));
             toolstrip.Items.Add(Tb("另存为", SaveFileAs));
-            ToolStripDropDownButton conv = new ToolStripDropDownButton("格式转换");
-            conv.DropDownItems.Add(new ToolStripMenuItem("转存为 SRT...", null, delegate { DoSaveAs("srt"); }));
-            conv.DropDownItems.Add(new ToolStripMenuItem("转存为 ASS/SSA...", null, delegate { DoSaveAs("ass"); }));
-            conv.DropDownItems.Add(new ToolStripMenuItem("转存为 WebVTT...", null, delegate { DoSaveAs("vtt"); }));
-            toolstrip.Items.Add(conv);
             toolstrip.Items.Add(Tb("打开对比", OpenCompare));
             toolstrip.Items.Add(Tb("关闭对比", CloseCompare));
             toolstrip.Items.Add(new ToolStripSeparator());
@@ -584,7 +574,6 @@ namespace SubtitleEditor
             toolstrip.Items.Add(new ToolStripControlHost(nudShift));
             toolstrip.Items.Add(Tb("◀ 前移", delegate { ShiftTime(-1); }));
             toolstrip.Items.Add(Tb("后移 ▶", delegate { ShiftTime(1); }));
-            // 工具栏在顶行、菜单栏在第二行：Top 停靠按索引倒序排列，
             Controls.Add(toolstrip);
             // Top 停靠按索引倒序排（索引大的靠上）：把工具栏索引设为 0，菜单索引更大，
             // 从而菜单栏在第一行、工具栏在第二行
@@ -1265,7 +1254,7 @@ namespace SubtitleEditor
             try
             {
                 string path = f.FilePath;
-                if (string.IsNullOrEmpty(path)) return DoSaveAs(side, null);
+                if (string.IsNullOrEmpty(path)) return DoSaveAs(side);
                 string content = SubtitleIO.Serialize(f);
                 SubtitleIO.WriteWithEncoding(path, content, f.Encoding, f.HasBom);
                 f.Dirty = false;
@@ -1284,14 +1273,14 @@ namespace SubtitleEditor
 
         void SaveFile(object sender, EventArgs e) { DoSave(); }
 
-        bool DoSaveAs(string targetFormat) { return DoSaveAs(_activeSide, targetFormat); }
+        bool DoSaveAs() { return DoSaveAs(_activeSide); }
 
-        // targetFormat: null=普通另存为；"srt"/"ass"/"vtt"=指定目标格式的转存
-        bool DoSaveAs(int side, string targetFormat)
+        // 另存为（已合并格式转换：在对话框里选目标格式或改扩展名即可转存）
+        bool DoSaveAs(int side)
         {
             SubtitleFile f = FileOf(side);
             if (f == null) return false;
-            string fmt = targetFormat ?? f.Format;
+            string fmt = f.Format;
             string defExt = "." + fmt;
             using (SaveFileDialog sfd = new SaveFileDialog())
             {
@@ -1305,8 +1294,7 @@ namespace SubtitleEditor
                 string baseName = string.IsNullOrEmpty(f.FilePath)
                     ? "subtitle" : Path.GetFileNameWithoutExtension(f.FilePath);
                 sfd.FileName = baseName + defExt;
-                sfd.Title = (targetFormat != null && targetFormat != f.Format)
-                    ? "格式转换并另存为" : "另存为";
+                sfd.Title = "另存为";
                 if (!string.IsNullOrEmpty(_lastDir) && Directory.Exists(_lastDir))
                     sfd.InitialDirectory = _lastDir;
                 if (sfd.ShowDialog(this) != DialogResult.OK) return false;
@@ -1348,7 +1336,7 @@ namespace SubtitleEditor
             }
         }
 
-        void SaveFileAs(object sender, EventArgs e) { DoSaveAs(null); }
+        void SaveFileAs(object sender, EventArgs e) { DoSaveAs(); }
 
         // ---------- 编辑操作（作用于当前活动栏：左=主字幕，右=对比字幕） ----------
         void RefreshSide(int side)
