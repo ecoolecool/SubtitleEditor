@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
     }
 
     // ---------------- 数据模型 ----------------
@@ -445,6 +445,11 @@ namespace SubtitleEditor
             mFile.DropDownItems.Add(Mi("打开...(&O)", Keys.Control | Keys.O, OpenFile));
             mFile.DropDownItems.Add(Mi("保存(&S)", Keys.Control | Keys.S, SaveFile));
             mFile.DropDownItems.Add(Mi("另存为...", Keys.Control | Keys.Shift | Keys.S, SaveFileAs));
+            ToolStripMenuItem mConv = new ToolStripMenuItem("格式转换并另存为...");
+            mConv.DropDownItems.Add(Mi("转存为 SRT...", Keys.None, delegate { DoSaveAs("srt"); }));
+            mConv.DropDownItems.Add(Mi("转存为 ASS/SSA...", Keys.None, delegate { DoSaveAs("ass"); }));
+            mConv.DropDownItems.Add(Mi("转存为 WebVTT...", Keys.None, delegate { DoSaveAs("vtt"); }));
+            mFile.DropDownItems.Add(mConv);
             mFile.DropDownItems.Add(new ToolStripSeparator());
             mFile.DropDownItems.Add(Mi("退出(&X)", Keys.None, delegate { Close(); }));
 
@@ -832,16 +837,28 @@ namespace SubtitleEditor
 
         void SaveFile(object sender, EventArgs e) { DoSave(); }
 
-        bool DoSaveAs()
+        bool DoSaveAs() { return DoSaveAs(null); }
+
+        // targetFormat: null=普通另存为；"srt"/"ass"/"vtt"=指定目标格式的转存
+        bool DoSaveAs(string targetFormat)
         {
             if (_file == null) return false;
-            string defExt = "." + _file.Format;
+            string fmt = targetFormat ?? _file.Format;
+            string defExt = "." + fmt;
             using (SaveFileDialog sfd = new SaveFileDialog())
             {
-                sfd.Filter = "SRT 字幕|*.srt|ASS/SSA 字幕|*.ass;*.ssa|WebVTT 字幕|*.vtt|所有文件|*.*";
-                sfd.FileName = string.IsNullOrEmpty(_file.FilePath)
-                    ? "subtitle" + defExt : Path.GetFileName(_file.FilePath);
-                sfd.Title = "另存为";
+                // 目标格式排在筛选列表最前，默认选中
+                if (fmt == "ass")
+                    sfd.Filter = "ASS/SSA 字幕|*.ass;*.ssa|SRT 字幕|*.srt|WebVTT 字幕|*.vtt|所有文件|*.*";
+                else if (fmt == "vtt")
+                    sfd.Filter = "WebVTT 字幕|*.vtt|SRT 字幕|*.srt|ASS/SSA 字幕|*.ass;*.ssa|所有文件|*.*";
+                else
+                    sfd.Filter = "SRT 字幕|*.srt|ASS/SSA 字幕|*.ass;*.ssa|WebVTT 字幕|*.vtt|所有文件|*.*";
+                string baseName = string.IsNullOrEmpty(_file.FilePath)
+                    ? "subtitle" : Path.GetFileNameWithoutExtension(_file.FilePath);
+                sfd.FileName = baseName + defExt;
+                sfd.Title = (targetFormat != null && targetFormat != _file.Format)
+                    ? "格式转换并另存为" : "另存为";
                 if (!string.IsNullOrEmpty(_lastDir) && Directory.Exists(_lastDir))
                     sfd.InitialDirectory = _lastDir;
                 if (sfd.ShowDialog(this) != DialogResult.OK) return false;
@@ -849,9 +866,12 @@ namespace SubtitleEditor
                 {
                     string ext = Path.GetExtension(sfd.FileName).ToLowerInvariant();
                     if (ext == ".ssa") ext = ".ass";
-                    if (ext == ".ass" || ext == ".ssa") _file.Format = "ass";
+                    string oldFormat = _file.Format;
+                    if (ext == ".ass") _file.Format = "ass";
                     else if (ext == ".vtt") _file.Format = "vtt";
                     else _file.Format = "srt";
+                    // 转换格式时清空旧格式的文件头，避免残留（如 ASS 头混入 SRT）
+                    if (_file.Format != oldFormat) _file.Header = "";
                     _file.FilePath = sfd.FileName;
                     string content = SubtitleIO.Serialize(_file);
                     Encoding outEnc = _file.Encoding;
@@ -1117,6 +1137,30 @@ namespace SubtitleEditor
                 catch (Exception ex)
                 {
                     File.WriteAllText(args[1] + ".test.txt", "ERROR: " + ex);
+                }
+                return;
+            }
+
+            // 转换模式：SubtitleEditor.exe /convert 输入文件 输出文件（按输出扩展名转格式）
+            if (args.Length >= 3 && args[0] == "/convert")
+            {
+                try
+                {
+                    Encoding enc; bool bom;
+                    string content = SubtitleIO.DetectAndRead(args[1], out enc, out bom);
+                    SubtitleFile f = SubtitleIO.Parse(args[1], content);
+                    string ext = Path.GetExtension(args[2]).ToLowerInvariant();
+                    if (ext == ".ssa") ext = ".ass";
+                    if (ext == ".ass") f.Format = "ass";
+                    else if (ext == ".vtt") f.Format = "vtt";
+                    else f.Format = "srt";
+                    f.Header = "";
+                    SubtitleIO.WriteWithEncoding(args[2], SubtitleIO.Serialize(f), new UTF8Encoding(false), true);
+                    File.WriteAllText(args[2] + ".ok", "OK");
+                }
+                catch (Exception ex)
+                {
+                    File.WriteAllText(args[2] + ".ok", "ERROR: " + ex);
                 }
                 return;
             }
