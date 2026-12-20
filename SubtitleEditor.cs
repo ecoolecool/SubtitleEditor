@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.3.4";
+        public const string Version = "1.3.5";
     }
 
     // ---------------- 数据模型 ----------------
@@ -412,6 +412,7 @@ namespace SubtitleEditor
         private ListView lv2;
         private DetailPane ed1, ed2;
         private NumericUpDown nudShift;
+        private ComboBox cmbShiftScope;
         private ToolStripStatusLabel lblStatus, lblFile;
         private MenuStrip menu;
         private ToolStrip toolstrip;
@@ -525,14 +526,20 @@ namespace SubtitleEditor
             mEdit.DropDownItems.Add(Mi("检查时间重叠", Keys.None, CheckOverlap));
 
             ToolStripMenuItem mTime = new ToolStripMenuItem("时间(&T)");
-            mTime.DropDownItems.Add(Mi("选中行前移", Keys.None, delegate { ShiftTime(-1); }));
-            mTime.DropDownItems.Add(Mi("选中行后移", Keys.None, delegate { ShiftTime(1); }));
+            mTime.DropDownItems.Add(Mi("当前行前移", Keys.None, delegate { ShiftTime(-1, 0); }));
+            mTime.DropDownItems.Add(Mi("当前行后移", Keys.None, delegate { ShiftTime(1, 0); }));
+            mTime.DropDownItems.Add(new ToolStripSeparator());
+            mTime.DropDownItems.Add(Mi("选中行前移", Keys.None, delegate { ShiftTime(-1, 1); }));
+            mTime.DropDownItems.Add(Mi("选中行后移", Keys.None, delegate { ShiftTime(1, 1); }));
+            mTime.DropDownItems.Add(new ToolStripSeparator());
+            mTime.DropDownItems.Add(Mi("所有行前移", Keys.None, delegate { ShiftTime(-1, 2); }));
+            mTime.DropDownItems.Add(Mi("所有行后移", Keys.None, delegate { ShiftTime(1, 2); }));
 
             ToolStripMenuItem mHelp = new ToolStripMenuItem("帮助(&H)");
             mHelp.DropDownItems.Add(Mi("关于", Keys.None, delegate
             {
                 MessageBox.Show(this,
-                    "字幕编辑器 v" + AppInfo.Version + "\n支持 SRT / ASS / SSA / VTT\n\n编辑：插入、删除、拆分、合并、排序、重叠检查、整体/选中时间平移。\n对比：左右分栏打开两个字幕，独立滚动，自动定位时间最接近的行。\n保存时保持原文件编码（UTF-8 / GBK / UTF-16）。",
+                    "字幕编辑器 v" + AppInfo.Version + "\n支持 SRT / ASS / SSA / VTT\n\n编辑：插入、删除、拆分、合并、排序、重叠检查、当前行/选中行/所有行时间平移。\n对比：左右分栏打开两个字幕，独立滚动，自动定位时间最接近的行。\n保存时保持原文件编码（UTF-8 / GBK / UTF-16）。",
                     "关于", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }));
 
@@ -578,6 +585,13 @@ namespace SubtitleEditor
             toolstrip.Items.Add(new ToolStripLabel(" 平移(ms):"));
             nudShift = new NumericUpDown { Minimum = 1, Maximum = 600000, Value = 500, Width = 70 };
             toolstrip.Items.Add(new ToolStripControlHost(nudShift));
+            toolstrip.Items.Add(new ToolStripLabel("范围:"));
+            cmbShiftScope = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 76 };
+            cmbShiftScope.Items.Add("当前行");
+            cmbShiftScope.Items.Add("选中行");
+            cmbShiftScope.Items.Add("所有行");
+            cmbShiftScope.SelectedIndex = 1;
+            toolstrip.Items.Add(new ToolStripControlHost(cmbShiftScope));
             toolstrip.Items.Add(Tb("◀ 前移", delegate { ShiftTime(-1); }));
             toolstrip.Items.Add(Tb("后移 ▶", delegate { ShiftTime(1); }));
             Controls.Add(toolstrip);
@@ -1492,18 +1506,31 @@ namespace SubtitleEditor
 
         void ShiftTime(int dir)
         {
+            ShiftTime(dir, cmbShiftScope != null ? cmbShiftScope.SelectedIndex : 1);
+        }
+
+        // scope: 0=当前行（首个选中行） 1=选中行（全部多选） 2=所有行
+        void ShiftTime(int dir, int scope)
+        {
             int side = _activeSide;
             SubtitleFile f = FileOf(side);
             if (f == null) return;
             long delta = dir * (long)nudShift.Value;
-            int i = SelIndex(ListOf(side));
-            if (i >= 0)
+            ListView l = ListOf(side);
+            List<int> idxs = new List<int>();
+            foreach (ListViewItem it in l.SelectedItems)
             {
-                Cue c = f.Cues[i];
-                c.Start = Math.Max(0, c.Start + delta);
-                c.End = Math.Max(0, c.End + delta);
+                object tag = it.Tag;
+                if (tag is int) idxs.Add((int)tag);
             }
-            else
+            idxs.Sort();
+            if (scope == 0 && idxs.Count > 0) idxs = idxs.GetRange(0, 1);
+            if (scope != 2 && idxs.Count == 0)
+            {
+                MessageBox.Show(this, "请先选中要平移的字幕行。", "字幕编辑器");
+                return;
+            }
+            if (scope == 2)
             {
                 foreach (Cue c in f.Cues)
                 {
@@ -1511,8 +1538,22 @@ namespace SubtitleEditor
                     c.End = Math.Max(0, c.End + delta);
                 }
             }
+            else
+            {
+                foreach (int i in idxs)
+                {
+                    Cue c = f.Cues[i];
+                    c.Start = Math.Max(0, c.Start + delta);
+                    c.End = Math.Max(0, c.End + delta);
+                }
+            }
             f.Dirty = true;
             RefreshSide(side);
+            if (scope != 2)
+            {
+                ClearSelection(l);
+                foreach (int i in idxs) if (i < l.Items.Count) l.Items[i].Selected = true;
+            }
         }
 
         void UpdateStatus()
