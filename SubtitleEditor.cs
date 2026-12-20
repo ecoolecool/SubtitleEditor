@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.3.7";
+        public const string Version = "1.3.8";
     }
 
     // ---------------- 数据模型 ----------------
@@ -1013,6 +1013,8 @@ namespace SubtitleEditor
 
         void Lv_SelectedIndexChanged(object sender, EventArgs e)
         {
+            // 对比联动同步选中时不改变活动侧，否则删除/平移会作用到另一侧
+            if (_syncGuard) return;
             _activeSide = 1;
             ed1.LoadDetail();
             SyncHighlight(1);
@@ -1160,9 +1162,9 @@ namespace SubtitleEditor
 
         void Lv2_SelectedIndexChanged(object sender, EventArgs e)
         {
+            if (_syncGuard) return;
             _activeSide = 2;
             ed2.LoadDetail();
-            if (_syncGuard) return;
             SyncHighlight(2);
         }
 
