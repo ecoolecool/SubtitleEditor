@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.2.1";
+        public const string Version = "1.2.2";
     }
 
     // ---------------- 数据模型 ----------------
@@ -434,6 +434,36 @@ namespace SubtitleEditor
             KeyDown += MainForm_KeyDown;
             FormClosing += MainForm_FormClosing;
             RefreshList();
+
+            // 支持从资源管理器拖拽字幕文件到窗口打开
+            AllowDrop = true;
+            DragEnter += Form_DragEnter;
+            DragDrop += Form_DragDrop;
+        }
+
+        void Form_DragEnter(object sender, DragEventArgs e)
+        {
+            e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop)
+                ? DragDropEffects.Copy : DragDropEffects.None;
+        }
+
+        void Form_DragDrop(object sender, DragEventArgs e)
+        {
+            string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files == null || files.Length == 0) return;
+            if (files.Length > 1)
+                MessageBox.Show(this, "一次只支持拖入一个字幕文件。", "字幕编辑器",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            string path = files[0];
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext != ".srt" && ext != ".ass" && ext != ".ssa" && ext != ".vtt")
+            {
+                MessageBox.Show(this, "只支持 SRT / ASS / SSA / WebVTT 字幕文件。", "字幕编辑器",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (!ConfirmDiscard()) return;
+            OpenPath(path);
         }
 
         // ---------- 菜单 ----------
