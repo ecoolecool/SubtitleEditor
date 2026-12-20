@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.3.8";
+        public const string Version = "1.3.9";
     }
 
     // ---------------- 数据模型 ----------------
@@ -521,6 +521,9 @@ namespace SubtitleEditor
             mEdit.DropDownItems.Add(Mi("在光标处拆分", Keys.None, SplitCue));
             mEdit.DropDownItems.Add(Mi("与下一行合并", Keys.None, MergeCue));
             mEdit.DropDownItems.Add(new ToolStripSeparator());
+            mEdit.DropDownItems.Add(Mi("查找(&F)...", Keys.Control | Keys.F, OpenFind));
+            mEdit.DropDownItems.Add(Mi("替换(&H)...", Keys.Control | Keys.H, OpenReplace));
+            mEdit.DropDownItems.Add(new ToolStripSeparator());
             mEdit.DropDownItems.Add(Mi("按开始时间排序", Keys.None, SortCues));
             mEdit.DropDownItems.Add(Mi("检查时间重叠", Keys.None, CheckOverlap));
 
@@ -532,7 +535,7 @@ namespace SubtitleEditor
             mHelp.DropDownItems.Add(Mi("关于", Keys.None, delegate
             {
                 MessageBox.Show(this,
-                    "字幕编辑器 v" + AppInfo.Version + "\n支持 SRT / ASS / SSA / VTT\n\n编辑：插入、删除、拆分、合并、排序、重叠检查、整体/选中时间平移。\n对比：左右分栏打开两个字幕，独立滚动，自动定位时间最接近的行。\n保存时保持原文件编码（UTF-8 / GBK / UTF-16）。",
+                    "字幕编辑器 v" + AppInfo.Version + "\n支持 SRT / ASS / SSA / VTT\n\n编辑：插入、删除、拆分、合并、排序、重叠检查、整体/选中时间平移、查找替换（Ctrl+F / Ctrl+H，范围区分主/对比）。\n对比：左右分栏打开两个字幕，独立滚动，自动定位时间最接近的行。\n保存时保持原文件编码（UTF-8 / GBK / UTF-16）。",
                     "关于", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }));
 
@@ -574,6 +577,7 @@ namespace SubtitleEditor
             toolstrip.Items.Add(new ToolStripSeparator());
             toolstrip.Items.Add(Tb("排序", SortCues));
             toolstrip.Items.Add(Tb("查重叠", CheckOverlap));
+            toolstrip.Items.Add(Tb("查找", OpenFind));
             toolstrip.Items.Add(new ToolStripSeparator());
             toolstrip.Items.Add(new ToolStripLabel(" 平移(ms):"));
             nudShift = new NumericUpDown { Minimum = 1, Maximum = 600000, Value = 500, Width = 70 };
@@ -1114,6 +1118,7 @@ namespace SubtitleEditor
                 _file2 = f;
                 _lastDir = Path.GetDirectoryName(path);
                 FillList2();
+                SyncFindDialog();
                 return true;
             }
             catch (Exception ex)
@@ -1130,6 +1135,7 @@ namespace SubtitleEditor
             _file2 = null;
             lv2.Items.Clear();
             FillList2();
+            SyncFindDialog();
         }
 
         void FillList2()
@@ -1358,6 +1364,32 @@ namespace SubtitleEditor
                 l.Items[idx].Selected = true;
                 l.Items[idx].EnsureVisible();
             }
+        }
+
+        // ---------- 查找 / 替换 ----------
+        FindReplaceDialog _frd;
+
+        void OpenFind(object sender, EventArgs e)
+        {
+            if (_frd == null || _frd.IsDisposed)
+            {
+                _frd = new FindReplaceDialog(this);
+                _frd.Show(this);
+            }
+            _frd.SyncScope();
+            _frd.BringToFront();
+            _frd.txtFind.Focus();
+        }
+
+        void OpenReplace(object sender, EventArgs e)
+        {
+            OpenFind(sender, e);
+            _frd.txtReplace.Focus();
+        }
+
+        void SyncFindDialog()
+        {
+            if (_frd != null && !_frd.IsDisposed) _frd.SyncScope();
         }
 
         void InsertCue(object sender, EventArgs e)
@@ -1701,6 +1733,182 @@ namespace SubtitleEditor
             void Preview_Paint(object sender, PaintEventArgs e)
             {
                 Owner.PaintPreview(preview, Side, e);
+            }
+        }
+
+        // ---------- 查找 / 替换对话框（非模态，范围区分主/对比） ----------
+        class FindReplaceDialog : Form
+        {
+            public readonly MainForm Host;
+            public TextBox txtFind, txtReplace;
+            CheckBox chkCase;
+            ComboBox cmbScope;
+            Button btnPrev, btnNext, btnOne, btnAll, btnClose;
+            Label lblResult;
+            int _side = 1;
+
+            public FindReplaceDialog(MainForm owner)
+            {
+                Host = owner;
+                Text = "查找 / 替换";
+                FormBorderStyle = FormBorderStyle.FixedDialog;
+                MaximizeBox = false;
+                MinimizeBox = false;
+                ShowInTaskbar = false;
+                StartPosition = FormStartPosition.CenterParent;
+                ClientSize = new Size(430, 168);
+
+                Label l0 = new Label { Text = "范围:", Location = new Point(10, 14), AutoSize = true };
+                cmbScope = new ComboBox { Location = new Point(50, 10), Width = 66, DropDownStyle = ComboBoxStyle.DropDownList };
+                cmbScope.Items.Add("主");
+                cmbScope.Items.Add("对比");
+                cmbScope.SelectedIndex = 0;
+                chkCase = new CheckBox { Text = "区分大小写", Location = new Point(136, 12), AutoSize = true };
+
+                Label l1 = new Label { Text = "查找:", Location = new Point(10, 46), AutoSize = true };
+                txtFind = new TextBox { Location = new Point(60, 42), Width = 358 };
+                Label l2 = new Label { Text = "替换为:", Location = new Point(10, 76), AutoSize = true };
+                txtReplace = new TextBox { Location = new Point(60, 72), Width = 358 };
+
+                btnPrev = new Button { Text = "上一个", Location = new Point(10, 102), Size = new Size(75, 26) };
+                btnNext = new Button { Text = "下一个", Location = new Point(90, 102), Size = new Size(75, 26) };
+                btnOne = new Button { Text = "替换", Location = new Point(175, 102), Size = new Size(60, 26) };
+                btnAll = new Button { Text = "全部替换", Location = new Point(240, 102), Size = new Size(80, 26) };
+                btnClose = new Button { Text = "关闭", Location = new Point(330, 102), Size = new Size(60, 26) };
+
+                lblResult = new Label { Location = new Point(10, 138), AutoSize = true, ForeColor = Color.DimGray, Text = " " };
+
+                Controls.Add(l0); Controls.Add(cmbScope); Controls.Add(chkCase);
+                Controls.Add(l1); Controls.Add(txtFind);
+                Controls.Add(l2); Controls.Add(txtReplace);
+                Controls.Add(btnPrev); Controls.Add(btnNext); Controls.Add(btnOne);
+                Controls.Add(btnAll); Controls.Add(btnClose);
+                Controls.Add(lblResult);
+
+                cmbScope.SelectedIndexChanged += delegate
+                {
+                    _side = cmbScope.SelectedIndex + 1;
+                    lblResult.Text = " ";
+                };
+                txtFind.KeyDown += delegate(object s, KeyEventArgs e)
+                {
+                    if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; FindNext(1); }
+                };
+                txtReplace.KeyDown += delegate(object s, KeyEventArgs e)
+                {
+                    if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; ReplaceOne(); }
+                };
+                btnPrev.Click += delegate { FindNext(-1); };
+                btnNext.Click += delegate { FindNext(1); };
+                btnOne.Click += delegate { ReplaceOne(); };
+                btnAll.Click += delegate { ReplaceAll(); };
+                btnClose.Click += delegate { Hide(); };
+                // 点 X 只隐藏，保留已输入的查找/替换内容
+                FormClosing += delegate(object s, FormClosingEventArgs e) { e.Cancel = true; Hide(); };
+            }
+
+            string ScopeName { get { return _side == 1 ? "主" : "对比"; } }
+
+            // 对比文件打开/关闭后同步范围：对比未打开时自动回到“主”
+            public void SyncScope()
+            {
+                bool has2 = Host._file2 != null;
+                if (!has2 && _side == 2) { _side = 1; cmbScope.SelectedIndex = 0; }
+                else cmbScope.SelectedIndex = _side - 1;
+            }
+
+            SubtitleFile Target()
+            {
+                SubtitleFile f = Host.FileOf(_side);
+                if (f == null) { lblResult.Text = ScopeName + "：未打开字幕文件"; return null; }
+                if (txtFind.Text.Length == 0) { lblResult.Text = "请先输入查找内容"; return null; }
+                return f;
+            }
+
+            List<int> Hits(SubtitleFile f)
+            {
+                List<int> r = new List<int>();
+                bool cs = chkCase.Checked;
+                for (int i = 0; i < f.Cues.Count; i++)
+                {
+                    string t = f.Cues[i].Text ?? "";
+                    bool hit = cs
+                        ? t.IndexOf(txtFind.Text, StringComparison.Ordinal) >= 0
+                        : t.IndexOf(txtFind.Text, StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (hit) r.Add(i);
+                }
+                return r;
+            }
+
+            Regex MakeRx()
+            {
+                return new Regex(Regex.Escape(txtFind.Text),
+                    chkCase.Checked ? RegexOptions.None : RegexOptions.IgnoreCase);
+            }
+
+            void FindNext(int dir)
+            {
+                SubtitleFile f = Target();
+                if (f == null) return;
+                List<int> hits = Hits(f);
+                if (hits.Count == 0) { lblResult.Text = ScopeName + "：未找到"; return; }
+                int cur = Host.SelIndex(Host.ListOf(_side));
+                int pos = -1;
+                if (dir > 0)
+                {
+                    for (int k = 0; k < hits.Count; k++) if (hits[k] > cur) { pos = k; break; }
+                    if (pos < 0) pos = 0; // 循环到开头
+                }
+                else
+                {
+                    for (int k = hits.Count - 1; k >= 0; k--) if (hits[k] < cur) { pos = k; break; }
+                    if (pos < 0) pos = hits.Count - 1; // 循环到末尾
+                }
+                Host.SelectInList(_side, hits[pos]);
+                Host.PaneOf(_side).LoadDetail();
+                lblResult.Text = ScopeName + "：第 " + (pos + 1) + " / " + hits.Count + " 处";
+            }
+
+            void ReplaceOne()
+            {
+                SubtitleFile f = Target();
+                if (f == null) return;
+                int i = Host.SelIndex(Host.ListOf(_side));
+                if (i < 0 || i >= f.Cues.Count)
+                {
+                    lblResult.Text = ScopeName + "：请先选中一行，或先点“下一个”";
+                    return;
+                }
+                Regex rx = MakeRx();
+                int n = rx.Matches(f.Cues[i].Text).Count;
+                if (n == 0) { lblResult.Text = ScopeName + "：当前行不含查找内容"; return; }
+                f.Cues[i].Text = rx.Replace(f.Cues[i].Text, txtReplace.Text);
+                f.Dirty = true;
+                Host.RefreshSide(_side);
+                Host.SelectInList(_side, i);
+                Host.PaneOf(_side).LoadDetail();
+                lblResult.Text = ScopeName + "：当前行已替换 " + n + " 处";
+                FindNext(1);
+            }
+
+            void ReplaceAll()
+            {
+                SubtitleFile f = Target();
+                if (f == null) return;
+                List<int> hits = Hits(f);
+                if (hits.Count == 0) { lblResult.Text = ScopeName + "：未找到"; return; }
+                Regex rx = MakeRx();
+                int total = 0;
+                foreach (int i in hits) total += rx.Matches(f.Cues[i].Text).Count;
+                DialogResult dr = MessageBox.Show(Owner,
+                    string.Format("将在【{0}】中替换 {1} 处。\n查找：{2}\n替换为：{3}",
+                        ScopeName, total, txtFind.Text, txtReplace.Text),
+                    "全部替换", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (dr != DialogResult.Yes) return;
+                foreach (int i in hits) f.Cues[i].Text = rx.Replace(f.Cues[i].Text, txtReplace.Text);
+                f.Dirty = true;
+                Host.RefreshSide(_side);
+                lblResult.Text = ScopeName + "：共替换 " + total + " 处";
             }
         }
 
