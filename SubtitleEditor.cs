@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.3.13";
+        public const string Version = "1.3.14";
     }
 
     // ---------------- 数据模型 ----------------
@@ -543,7 +543,7 @@ namespace SubtitleEditor
             menu.Items.Add(mEdit);
             menu.Items.Add(mTime);
             menu.Items.Add(mHelp);
-            // 不用 MainMenuStrip（它会把菜单钉在最顶行）；工具栏在顶、菜单在第二行
+            MainMenuStrip = menu; // 菜单栏固定在第一行，工具栏在其下方第二行
             Controls.Add(menu);
         }
 
@@ -585,8 +585,10 @@ namespace SubtitleEditor
             toolstrip.Items.Add(Tb("◀ 前移", delegate { ShiftTime(-1); }));
             toolstrip.Items.Add(Tb("后移 ▶", delegate { ShiftTime(1); }));
             // 工具栏在顶行、菜单栏在第二行：Top 停靠按索引倒序排列，
-            // 工具栏索引大于菜单即可排在更上面（注意不要给菜单设 MainMenuStrip，否则会被钉在顶行）
             Controls.Add(toolstrip);
+            // Top 停靠按索引倒序排（索引大的靠上）：把工具栏索引设为 0，菜单索引更大，
+            // 从而菜单栏在第一行、工具栏在第二行
+            Controls.SetChildIndex(toolstrip, 0);
         }
 
         ToolStripButton Tb(string text, EventHandler handler)
