@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.3.9";
+        public const string Version = "1.3.10";
     }
 
     // ---------------- 数据模型 ----------------
@@ -765,7 +765,7 @@ namespace SubtitleEditor
                 g.DrawString("特效预览", this.Font, cb, 6, 4);
             SubtitleFile pf = FileOf(side);
             if (pf == null) return;
-            int idx = SelIndex(ListOf(side));
+            int idx = PaneOf(side).ShownIndex;
             if (idx < 0 || idx >= pf.Cues.Count) return;
             string raw = pf.Cues[idx].Text;
             if (string.IsNullOrEmpty(raw)) return;
@@ -948,6 +948,7 @@ namespace SubtitleEditor
         {
             int sel = SelectedIndex();
             _loading = true;
+            ed1.ResetShown();
             lv.BeginUpdate();
             lv.Items.Clear();
             if (_file != null)
@@ -1141,6 +1142,7 @@ namespace SubtitleEditor
         void FillList2()
         {
             bool has = _file2 != null;
+            ed2.ResetShown();
             lv2.BeginUpdate();
             lv2.Items.Clear();
             if (has)
@@ -1594,6 +1596,12 @@ namespace SubtitleEditor
             public TextBox txtStart, txtEnd, txtText;
             public Panel preview;
             Label lblDur;
+            int _shown = -1;   // 当前详情显示的行号（可能来自查找跳转而非列表选中）
+
+            public int ShownIndex { get { return _shown; } }
+
+            // 列表重建后行号失效，重置详情指向，避免编辑误写
+            public void ResetShown() { _shown = -1; }
 
             public DetailPane(MainForm owner, int side, ListView list)
             {
@@ -1652,11 +1660,12 @@ namespace SubtitleEditor
                 txtText.Size = new Size(Math.Max(80, preview.Left - 20), ph);
             }
 
-            public void LoadDetail()
+            public void LoadDetail(int? idx = null)
             {
                 Owner._loading = true;
                 SubtitleFile f = F;
-                int i = Owner.SelIndex(List);
+                int i = idx.HasValue ? idx.Value : Owner.SelIndex(List);
+                _shown = i;
                 if (f == null || i < 0 || i >= f.Cues.Count)
                 {
                     txtStart.Text = ""; txtEnd.Text = ""; txtText.Text = "";
@@ -1678,7 +1687,7 @@ namespace SubtitleEditor
             void UpdateDuration()
             {
                 SubtitleFile f = F;
-                int i = Owner.SelIndex(List);
+                int i = _shown;
                 if (f == null || i < 0 || i >= f.Cues.Count) { lblDur.Text = ""; return; }
                 Cue c = f.Cues[i];
                 long d = c.End - c.Start;
@@ -1692,7 +1701,7 @@ namespace SubtitleEditor
                 if (Owner._loading) return;
                 SubtitleFile f = F;
                 if (f == null) return;
-                int i = Owner.SelIndex(List);
+                int i = _shown;
                 if (i < 0 || i >= f.Cues.Count) return;
                 Cue c = f.Cues[i];
                 bool changed = false;
@@ -1722,7 +1731,7 @@ namespace SubtitleEditor
                 if (Owner._loading) return;
                 SubtitleFile f = F;
                 if (f == null) return;
-                int i = Owner.SelIndex(List);
+                int i = _shown;
                 if (i < 0 || i >= f.Cues.Count) return;
                 f.Cues[i].Text = txtText.Text;
                 f.Dirty = true;
@@ -1788,6 +1797,7 @@ namespace SubtitleEditor
                 cmbScope.SelectedIndexChanged += delegate
                 {
                     _side = cmbScope.SelectedIndex + 1;
+                    ClearMark();
                     lblResult.Text = " ";
                 };
                 txtFind.KeyDown += delegate(object s, KeyEventArgs e)
@@ -1802,9 +1812,9 @@ namespace SubtitleEditor
                 btnNext.Click += delegate { FindNext(1); };
                 btnOne.Click += delegate { ReplaceOne(); };
                 btnAll.Click += delegate { ReplaceAll(); };
-                btnClose.Click += delegate { Hide(); };
+                btnClose.Click += delegate { ClearMark(); Hide(); };
                 // 点 X 只隐藏，保留已输入的查找/替换内容
-                FormClosing += delegate(object s, FormClosingEventArgs e) { e.Cancel = true; Hide(); };
+                FormClosing += delegate(object s, FormClosingEventArgs e) { e.Cancel = true; ClearMark(); Hide(); };
             }
 
             string ScopeName { get { return _side == 1 ? "主" : "对比"; } }
@@ -1846,13 +1856,34 @@ namespace SubtitleEditor
                     chkCase.Checked ? RegexOptions.None : RegexOptions.IgnoreCase);
             }
 
+            // 命中行高亮：只在查找范围一侧的列表用黄色底标记
+            static readonly Color HitColor = Color.FromArgb(255, 255, 236, 139);
+            ListViewItem _hl1, _hl2;
+
+            void ClearMark()
+            {
+                if (_hl1 != null) { _hl1.BackColor = Color.Empty; _hl1 = null; }
+                if (_hl2 != null) { _hl2.BackColor = Color.Empty; _hl2 = null; }
+            }
+
+            void MarkHit(int side, int idx)
+            {
+                ClearMark();
+                ListView l = Host.ListOf(side);
+                if (idx < 0 || idx >= l.Items.Count) return;
+                ListViewItem it = l.Items[idx];
+                it.BackColor = HitColor;
+                if (side == 1) _hl1 = it; else _hl2 = it;
+            }
+
             void FindNext(int dir)
             {
                 SubtitleFile f = Target();
                 if (f == null) return;
                 List<int> hits = Hits(f);
                 if (hits.Count == 0) { lblResult.Text = ScopeName + "：未找到"; return; }
-                int cur = Host.SelIndex(Host.ListOf(_side));
+                int cur = Host.PaneOf(_side).ShownIndex;
+                if (cur < 0) cur = Host.SelIndex(Host.ListOf(_side));
                 int pos = -1;
                 if (dir > 0)
                 {
@@ -1864,8 +1895,11 @@ namespace SubtitleEditor
                     for (int k = hits.Count - 1; k >= 0; k--) if (hits[k] < cur) { pos = k; break; }
                     if (pos < 0) pos = hits.Count - 1; // 循环到末尾
                 }
-                Host.SelectInList(_side, hits[pos]);
-                Host.PaneOf(_side).LoadDetail();
+                ListView l = Host.ListOf(_side);
+                int idx = hits[pos];
+                if (idx < l.Items.Count) l.Items[idx].EnsureVisible();
+                Host.PaneOf(_side).LoadDetail(idx);
+                MarkHit(_side, idx);
                 lblResult.Text = ScopeName + "：第 " + (pos + 1) + " / " + hits.Count + " 处";
             }
 
@@ -1873,7 +1907,8 @@ namespace SubtitleEditor
             {
                 SubtitleFile f = Target();
                 if (f == null) return;
-                int i = Host.SelIndex(Host.ListOf(_side));
+                int i = Host.PaneOf(_side).ShownIndex;
+                if (i < 0) i = Host.SelIndex(Host.ListOf(_side));
                 if (i < 0 || i >= f.Cues.Count)
                 {
                     lblResult.Text = ScopeName + "：请先选中一行，或先点“下一个”";
@@ -1884,9 +1919,9 @@ namespace SubtitleEditor
                 if (n == 0) { lblResult.Text = ScopeName + "：当前行不含查找内容"; return; }
                 f.Cues[i].Text = rx.Replace(f.Cues[i].Text, txtReplace.Text);
                 f.Dirty = true;
+                ClearMark();
                 Host.RefreshSide(_side);
-                Host.SelectInList(_side, i);
-                Host.PaneOf(_side).LoadDetail();
+                Host.PaneOf(_side).LoadDetail(i);
                 lblResult.Text = ScopeName + "：当前行已替换 " + n + " 处";
                 FindNext(1);
             }
@@ -1907,7 +1942,10 @@ namespace SubtitleEditor
                 if (dr != DialogResult.Yes) return;
                 foreach (int i in hits) f.Cues[i].Text = rx.Replace(f.Cues[i].Text, txtReplace.Text);
                 f.Dirty = true;
+                ClearMark();
                 Host.RefreshSide(_side);
+                Host.PaneOf(_side).LoadDetail(hits[0]);
+                MarkHit(_side, hits[0]);
                 lblResult.Text = ScopeName + "：共替换 " + total + " 处";
             }
         }
