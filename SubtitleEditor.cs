@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.3.0";
+        public const string Version = "1.3.1";
     }
 
     // ---------------- 数据模型 ----------------
@@ -463,10 +463,11 @@ namespace SubtitleEditor
                 ? DragDropEffects.Copy : DragDropEffects.None;
         }
 
-        void Form_DragDrop(object sender, DragEventArgs e)
+        // 校验拖入的文件：返回合法路径，否则提示并返回 null
+        string GetDropFile(DragEventArgs e)
         {
             string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
-            if (files == null || files.Length == 0) return;
+            if (files == null || files.Length == 0) return null;
             if (files.Length > 1)
                 MessageBox.Show(this, "一次只支持拖入一个字幕文件。", "字幕编辑器",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -476,8 +477,15 @@ namespace SubtitleEditor
             {
                 MessageBox.Show(this, "只支持 SRT / ASS / SSA / WebVTT 字幕文件。", "字幕编辑器",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
+                return null;
             }
+            return path;
+        }
+
+        void Form_DragDrop(object sender, DragEventArgs e)
+        {
+            string path = GetDropFile(e);
+            if (path == null) return;
             if (!ConfirmDiscard()) return;
             OpenPath(path);
         }
@@ -619,7 +627,7 @@ namespace SubtitleEditor
             {
                 Dock = DockStyle.Top,
                 Height = 24,
-                Text = "对比：未打开（工具栏【打开对比】或 Ctrl+Shift+O）",
+                Text = "对比：未打开（把字幕文件拖到本栏，或工具栏【打开对比】）",
                 TextAlign = ContentAlignment.MiddleLeft,
                 Padding = new Padding(6, 0, 0, 0),
                 BackColor = Color.FromArgb(235, 235, 235),
@@ -628,7 +636,7 @@ namespace SubtitleEditor
             lblHint = new Label
             {
                 Dock = DockStyle.Fill,
-                Text = "打开第二个字幕后在此对比显示\n\n左右两栏可分别上下滚动\n选中一行会自动定位另一栏时间最接近的行",
+                Text = "把字幕文件从资源管理器拖到这里\n即可在此栏打开对比字幕\n\n左右两栏可分别上下滚动\n选中一行会自动定位另一栏时间最接近的行",
                 TextAlign = ContentAlignment.MiddleCenter,
                 ForeColor = Color.Gray
             };
@@ -650,6 +658,40 @@ namespace SubtitleEditor
             rightBox.Controls.Add(lblCompare);
             rightBox.Controls.Add(lblHint);
             _cmp.Panel2.Controls.Add(rightBox);
+
+            // 分栏拖拽：拖到左栏打开为主字幕，拖到右栏打开为对比字幕
+            Color lvBack = lv.BackColor, rbBack = rightBox.BackColor;
+            Color hot = Color.FromArgb(219, 233, 247);
+            split.Panel1.AllowDrop = true;
+            split.Panel1.DragEnter += delegate(object s, DragEventArgs ev)
+            {
+                ev.Effect = ev.Data.GetDataPresent(DataFormats.FileDrop)
+                    ? DragDropEffects.Copy : DragDropEffects.None;
+                lv.BackColor = hot;
+            };
+            split.Panel1.DragLeave += delegate { lv.BackColor = lvBack; };
+            split.Panel1.DragDrop += delegate(object s, DragEventArgs ev)
+            {
+                lv.BackColor = lvBack;
+                string path = GetDropFile(ev);
+                if (path == null || !ConfirmDiscard()) return;
+                OpenPath(path);
+            };
+            _cmp.Panel2.AllowDrop = true;
+            _cmp.Panel2.DragEnter += delegate(object s, DragEventArgs ev)
+            {
+                ev.Effect = ev.Data.GetDataPresent(DataFormats.FileDrop)
+                    ? DragDropEffects.Copy : DragDropEffects.None;
+                rightBox.BackColor = hot;
+            };
+            _cmp.Panel2.DragLeave += delegate { rightBox.BackColor = rbBack; };
+            _cmp.Panel2.DragDrop += delegate(object s, DragEventArgs ev)
+            {
+                rightBox.BackColor = rbBack;
+                string path = GetDropFile(ev);
+                if (path == null) return;
+                LoadComparePath(path);
+            };
 
             // 下方编辑面板
             Panel detail = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 6) };
@@ -1112,21 +1154,29 @@ namespace SubtitleEditor
                 if (!string.IsNullOrEmpty(_lastDir) && Directory.Exists(_lastDir))
                     ofd.InitialDirectory = _lastDir;
                 if (ofd.ShowDialog(this) != DialogResult.OK) return;
-                try
-                {
-                    Encoding enc; bool bom;
-                    string content = SubtitleIO.DetectAndRead(ofd.FileName, out enc, out bom);
-                    SubtitleFile f = SubtitleIO.Parse(ofd.FileName, content);
-                    f.Encoding = enc; f.HasBom = bom;
-                    _file2 = f;
-                    _lastDir = Path.GetDirectoryName(ofd.FileName);
-                    FillList2();
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(this, "打开对比字幕失败：" + ex.Message, "字幕编辑器",
-                        MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
+                LoadComparePath(ofd.FileName);
+            }
+        }
+
+        // 加载文件到右栏（对比视图），菜单/工具栏/拖拽共用
+        bool LoadComparePath(string path)
+        {
+            try
+            {
+                Encoding enc; bool bom;
+                string content = SubtitleIO.DetectAndRead(path, out enc, out bom);
+                SubtitleFile f = SubtitleIO.Parse(path, content);
+                f.Encoding = enc; f.HasBom = bom;
+                _file2 = f;
+                _lastDir = Path.GetDirectoryName(path);
+                FillList2();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "打开对比字幕失败：" + ex.Message, "字幕编辑器",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
             }
         }
 
@@ -1161,7 +1211,7 @@ namespace SubtitleEditor
             lblHint.Visible = !has;
             lblCompare.Text = has
                 ? string.Format("对比：{0}（{1} 条）", Path.GetFileName(_file2.FilePath), _file2.Cues.Count)
-                : "对比：未打开（工具栏【打开对比】或 Ctrl+Shift+O）";
+                : "对比：未打开（把字幕文件拖到本栏，或工具栏【打开对比】）";
             UpdateStatus();
         }
 
