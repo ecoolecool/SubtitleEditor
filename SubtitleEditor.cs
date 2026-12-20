@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.3.2";
+        public const string Version = "1.3.3";
     }
 
     // ---------------- 数据模型 ----------------
@@ -409,18 +409,19 @@ namespace SubtitleEditor
         private bool _loading = false;
 
         private ListView lv;
-        private TextBox txtStart, txtEnd, txtText;
+        private ListView lv2;
+        private DetailPane ed1, ed2;
         private NumericUpDown nudShift;
         private ToolStripStatusLabel lblStatus, lblFile;
         private MenuStrip menu;
         private ToolStrip toolstrip;
         private SplitContainer _split;
         private SplitContainer _cmp;
-        private ListView lv2;
+        private SplitContainer _split2;
+        private int _activeSide = 1;
         private Label lblCompare, lblHint, lblMain;
         private SubtitleFile _file2 = null;
         private bool _syncGuard = false;
-        private Panel _preview;
         private string _lastDir = null;
 
         public MainForm()
@@ -448,6 +449,10 @@ namespace SubtitleEditor
                     _cmp.Panel1MinSize = 250;
                     _cmp.Panel2MinSize = 250;
                     _cmp.SplitterDistance = _cmp.Width / 2;
+                }
+                if (_split2 != null && _split2.Width > 520)
+                {
+                    _split2.SplitterDistance = _split2.Width / 2;
                 }
             };
 
@@ -611,7 +616,6 @@ namespace SubtitleEditor
             lv.Columns.Add("文本", 600);
             lv.SelectedIndexChanged += Lv_SelectedIndexChanged;
             lv.KeyDown += Lv_KeyDown;
-            lv.DoubleClick += delegate { txtText.Focus(); };
 
             // 上半部分：左右对比容器（两个列表各自独立滚动）
             _cmp = new SplitContainer
@@ -666,6 +670,7 @@ namespace SubtitleEditor
             lv2.Columns.Add("结束", 100);
             lv2.Columns.Add("文本", 600);
             lv2.SelectedIndexChanged += Lv2_SelectedIndexChanged;
+            lv2.KeyDown += Lv2_KeyDown;
             rightBox.Controls.Add(lv2);
             rightBox.Controls.Add(lblCompare);
             rightBox.Controls.Add(lblHint);
@@ -705,58 +710,19 @@ namespace SubtitleEditor
                 LoadComparePath(path);
             };
 
-            // 下方编辑面板
-            Panel detail = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 6) };
-            Label l1 = new Label { Text = "开始:", Location = new Point(10, 12), AutoSize = true };
-            txtStart = new TextBox { Location = new Point(55, 9), Width = 130 };
-            Label l2 = new Label { Text = "结束:", Location = new Point(200, 12), AutoSize = true };
-            txtEnd = new TextBox { Location = new Point(245, 9), Width = 130 };
-            Label l3 = new Label { Text = "时长:", Location = new Point(390, 12), AutoSize = true };
-            Label lblDur = new Label { Location = new Point(435, 12), AutoSize = true, ForeColor = Color.DimGray };
-            lblDur.Tag = "dur";
-            Label l4 = new Label { Text = "字幕内容:", Location = new Point(10, 44), AutoSize = true };
-            txtText = new MultilineTextBox
+            // 下方编辑面板：左右各一套（与上面两栏一一对应）
+            _split2 = new SplitContainer
             {
-                Location = new Point(10, 64),
-                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left,
-                Multiline = true,
-                ScrollBars = ScrollBars.Vertical,
-                AcceptsTab = true,
-                WordWrap = true
+                Dock = DockStyle.Fill,
+                Orientation = Orientation.Vertical
             };
-            txtStart.TextChanged += Detail_TimeChanged;
-            txtEnd.TextChanged += Detail_TimeChanged;
-            txtText.TextChanged += Detail_TextChanged;
-            // 右下：特效预览面板（像播放器一样渲染 ASS/SSA 特效）
-            _preview = new Panel
-            {
-                BackColor = Color.Black,
-                Location = new Point(640, 64),
-                Size = new Size(340, 160),
-                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Right
-            };
-            _preview.Paint += Preview_Paint;
-            detail.Controls.Add(l1); detail.Controls.Add(txtStart);
-            detail.Controls.Add(l2); detail.Controls.Add(txtEnd);
-            detail.Controls.Add(l3); detail.Controls.Add(lblDur);
-            detail.Controls.Add(l4); detail.Controls.Add(txtText);
-            detail.Controls.Add(_preview);
-            split.Panel2.Controls.Add(detail);
-            split.Panel2.Resize += delegate
-            {
-                int w = split.Panel2.ClientSize.Width;
-                int h = split.Panel2.ClientSize.Height;
-                if (_preview != null)
-                {
-                    _preview.Location = new Point(w - 340 - 12, 64);
-                    _preview.Size = new Size(340, Math.Max(40, h - 74));
-                }
-                if (txtText != null)
-                {
-                    int tw = _preview != null ? _preview.Left - 20 : w - 20;
-                    txtText.Size = new Size(tw, Math.Max(40, h - 74));
-                }
-            };
+            ed1 = new DetailPane(this, 1, lv);
+            ed2 = new DetailPane(this, 2, lv2);
+            lv.DoubleClick += delegate { ed1.txtText.Focus(); };
+            lv2.DoubleClick += delegate { ed2.txtText.Focus(); };
+            _split2.Panel1.Controls.Add(ed1);
+            _split2.Panel2.Controls.Add(ed2);
+            split.Panel2.Controls.Add(_split2);
 
             Controls.Add(split);
             split.BringToFront();
@@ -783,24 +749,26 @@ namespace SubtitleEditor
             public int Align = 2; // ASS \an 1-9，默认 2（下中）
         }
 
-        void Preview_Paint(object sender, PaintEventArgs e)
+        // 由 DetailPane 调用：渲染某一栏选中字幕的特效预览
+        void PaintPreview(Panel pv, int side, PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-            Rectangle clip = _preview.ClientRectangle;
+            Rectangle clip = pv.ClientRectangle;
             using (SolidBrush cb = new SolidBrush(Color.FromArgb(110, 110, 110)))
                 g.DrawString("特效预览", this.Font, cb, 6, 4);
-            if (_file == null) return;
-            int idx = SelectedIndex();
-            if (idx < 0 || idx >= _file.Cues.Count) return;
-            string raw = _file.Cues[idx].Text;
+            SubtitleFile pf = FileOf(side);
+            if (pf == null) return;
+            int idx = SelIndex(ListOf(side));
+            if (idx < 0 || idx >= pf.Cues.Count) return;
+            string raw = pf.Cues[idx].Text;
             if (string.IsNullOrEmpty(raw)) return;
 
             // 剧本分辨率（用于缩放字号/坐标）
             float prx = 640, pry = 480;
-            if (!string.IsNullOrEmpty(_file.Header))
+            if (!string.IsNullOrEmpty(pf.Header))
             {
-                foreach (string hline in _file.Header.Replace("\r\n", "\n").Split('\n'))
+                foreach (string hline in pf.Header.Replace("\r\n", "\n").Split('\n'))
                 {
                     int p = hline.IndexOf(':');
                     if (p < 0) continue;
@@ -995,7 +963,7 @@ namespace SubtitleEditor
                 lv.Items[sel].Selected = true;
                 lv.Items[sel].EnsureVisible();
             }
-            LoadDetail();
+            if (ed1 != null) ed1.LoadDetail();
             _loading = false;
             UpdateMainHeader();
             UpdateStatus();
@@ -1023,100 +991,41 @@ namespace SubtitleEditor
             return idx < 0 ? text : text.Substring(0, idx) + " …";
         }
 
-        int SelectedIndex()
+        // ---------- 左右栏 / 编辑面板联动 ----------
+        void SetActiveSide(int side) { _activeSide = side; }
+
+        SubtitleFile FileOf(int side) { return side == 1 ? _file : _file2; }
+
+        ListView ListOf(int side) { return side == 1 ? lv : lv2; }
+
+        DetailPane PaneOf(int side) { return side == 1 ? ed1 : ed2; }
+
+        int SelIndex(ListView l)
         {
-            if (lv.SelectedItems.Count == 0) return -1;
-            object tag = lv.SelectedItems[0].Tag;
+            if (l.SelectedItems.Count == 0) return -1;
+            object tag = l.SelectedItems[0].Tag;
             return tag is int ? (int)tag : -1;
         }
 
+        int SelectedIndex() { return SelIndex(lv); }
+
         void Lv_SelectedIndexChanged(object sender, EventArgs e)
         {
-            LoadDetail();
+            _activeSide = 1;
+            ed1.LoadDetail();
             SyncHighlight(1);
-        }
-
-        void LoadDetail()
-        {
-            _loading = true;
-            int i = SelectedIndex();
-            if (_file == null || i < 0)
-            {
-                txtStart.Text = ""; txtEnd.Text = ""; txtText.Text = "";
-                txtStart.Enabled = txtEnd.Enabled = txtText.Enabled = false;
-            }
-            else
-            {
-                Cue c = _file.Cues[i];
-                txtStart.Enabled = txtEnd.Enabled = txtText.Enabled = true;
-                txtStart.Text = T.Fmt(_file, c.Start);
-                txtEnd.Text = T.Fmt(_file, c.End);
-                txtText.Text = c.Text;
-            }
-            UpdateDurationLabel();
-            _loading = false;
-            if (_preview != null) _preview.Invalidate();
-        }
-
-        void UpdateDurationLabel()
-        {
-            foreach (Control ct in txtStart.Parent.Controls)
-            {
-                if (ct is Label && (ct.Tag as string) == "dur")
-                {
-                    int i = SelectedIndex();
-                    if (_file == null || i < 0) { ((Label)ct).Text = ""; continue; }
-                    Cue c = _file.Cues[i];
-                    long d = c.End - c.Start;
-                    if (d < 0) d = 0;
-                    ((Label)ct).Text = string.Format("{0:00}:{1:00}.{2:000}",
-                        d / 3600000, (d / 60000) % 60, d % 1000);
-                }
-            }
-        }
-
-        // ---------- 编辑事件 ----------
-        void Detail_TimeChanged(object sender, EventArgs e)
-        {
-            if (_loading || _file == null) return;
-            int i = SelectedIndex();
-            if (i < 0) return;
-            Cue c = _file.Cues[i];
-            bool changed = false;
-            long s, en;
-            if (T.TryParseSrt(txtStart.Text, out s) || T.TryParseAss(txtStart.Text, out s))
-            {
-                if (s != c.Start) { c.Start = s; changed = true; }
-            }
-            if (T.TryParseSrt(txtEnd.Text, out en) || T.TryParseAss(txtEnd.Text, out en))
-            {
-                if (en < c.Start) en = c.Start;
-                if (en != c.End) { c.End = en; changed = true; }
-            }
-            if (changed)
-            {
-                _file.Dirty = true;
-                ListViewItem it = lv.Items[i];
-                it.SubItems[1].Text = T.Fmt(_file, c.Start);
-                it.SubItems[2].Text = T.Fmt(_file, c.End);
-                UpdateDurationLabel();
-                UpdateStatus();
-            }
-        }
-
-        void Detail_TextChanged(object sender, EventArgs e)
-        {
-            if (_loading || _file == null) return;
-            int i = SelectedIndex();
-            if (i < 0) return;
-            _file.Cues[i].Text = txtText.Text;
-            _file.Dirty = true;
-            lv.Items[i].SubItems[3].Text = FirstLine(txtText.Text);
-            if (_preview != null) _preview.Invalidate();
         }
 
         void Lv_KeyDown(object sender, KeyEventArgs e)
         {
+            _activeSide = 1;
+            if (e.KeyCode == Keys.Delete) { DeleteCue(null, null); e.Handled = true; }
+            else if (e.KeyCode == Keys.Insert && e.Modifiers == Keys.Control) { InsertCue(null, null); e.Handled = true; }
+        }
+
+        void Lv2_KeyDown(object sender, KeyEventArgs e)
+        {
+            _activeSide = 2;
             if (e.KeyCode == Keys.Delete) { DeleteCue(null, null); e.Handled = true; }
             else if (e.KeyCode == Keys.Insert && e.Modifiers == Keys.Control) { InsertCue(null, null); e.Handled = true; }
         }
@@ -1151,13 +1060,16 @@ namespace SubtitleEditor
             }
         }
 
-        bool ConfirmDiscard()
+        bool ConfirmDiscard() { return ConfirmDiscardFor(_activeSide); }
+
+        bool ConfirmDiscardFor(int side)
         {
-            if (_file == null || !_file.Dirty) return true;
+            SubtitleFile f = FileOf(side);
+            if (f == null || !f.Dirty) return true;
             DialogResult r = MessageBox.Show(this, "当前字幕有未保存的修改，是否保存？", "字幕编辑器",
                 MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
             if (r == DialogResult.Cancel) return false;
-            if (r == DialogResult.Yes) return DoSave();
+            if (r == DialogResult.Yes) return DoSave(side);
             return true;
         }
 
@@ -1240,11 +1152,14 @@ namespace SubtitleEditor
             lblCompare.Text = has
                 ? string.Format("对比：{0}（{1} 条）", Path.GetFileName(_file2.FilePath), _file2.Cues.Count)
                 : "对比：未打开（把字幕文件拖到本栏，或工具栏【打开对比】）";
+            if (ed2 != null) ed2.LoadDetail();
             UpdateStatus();
         }
 
         void Lv2_SelectedIndexChanged(object sender, EventArgs e)
         {
+            _activeSide = 2;
+            ed2.LoadDetail();
             if (_syncGuard) return;
             SyncHighlight(2);
         }
@@ -1323,17 +1238,21 @@ namespace SubtitleEditor
             }
         }
 
-        bool DoSave()
+        bool DoSave() { return DoSave(_activeSide); }
+
+        bool DoSave(int side)
         {
-            if (_file == null) return false;
+            SubtitleFile f = FileOf(side);
+            if (f == null) return false;
             try
             {
-                string path = _file.FilePath;
-                if (string.IsNullOrEmpty(path)) return DoSaveAs();
-                string content = SubtitleIO.Serialize(_file);
-                SubtitleIO.WriteWithEncoding(path, content, _file.Encoding, _file.HasBom);
-                _file.Dirty = false;
+                string path = f.FilePath;
+                if (string.IsNullOrEmpty(path)) return DoSaveAs(side, null);
+                string content = SubtitleIO.Serialize(f);
+                SubtitleIO.WriteWithEncoding(path, content, f.Encoding, f.HasBom);
+                f.Dirty = false;
                 lblFile.Text = path;
+                if (side == 1) RefreshList(); else FillList2();
                 UpdateStatus();
                 return true;
             }
@@ -1347,13 +1266,14 @@ namespace SubtitleEditor
 
         void SaveFile(object sender, EventArgs e) { DoSave(); }
 
-        bool DoSaveAs() { return DoSaveAs(null); }
+        bool DoSaveAs(string targetFormat) { return DoSaveAs(_activeSide, targetFormat); }
 
         // targetFormat: null=普通另存为；"srt"/"ass"/"vtt"=指定目标格式的转存
-        bool DoSaveAs(string targetFormat)
+        bool DoSaveAs(int side, string targetFormat)
         {
-            if (_file == null) return false;
-            string fmt = targetFormat ?? _file.Format;
+            SubtitleFile f = FileOf(side);
+            if (f == null) return false;
+            string fmt = targetFormat ?? f.Format;
             string defExt = "." + fmt;
             using (SaveFileDialog sfd = new SaveFileDialog())
             {
@@ -1364,10 +1284,10 @@ namespace SubtitleEditor
                     sfd.Filter = "WebVTT 字幕|*.vtt|SRT 字幕|*.srt|ASS/SSA 字幕|*.ass;*.ssa|所有文件|*.*";
                 else
                     sfd.Filter = "SRT 字幕|*.srt|ASS/SSA 字幕|*.ass;*.ssa|WebVTT 字幕|*.vtt|所有文件|*.*";
-                string baseName = string.IsNullOrEmpty(_file.FilePath)
-                    ? "subtitle" : Path.GetFileNameWithoutExtension(_file.FilePath);
+                string baseName = string.IsNullOrEmpty(f.FilePath)
+                    ? "subtitle" : Path.GetFileNameWithoutExtension(f.FilePath);
                 sfd.FileName = baseName + defExt;
-                sfd.Title = (targetFormat != null && targetFormat != _file.Format)
+                sfd.Title = (targetFormat != null && targetFormat != f.Format)
                     ? "格式转换并另存为" : "另存为";
                 if (!string.IsNullOrEmpty(_lastDir) && Directory.Exists(_lastDir))
                     sfd.InitialDirectory = _lastDir;
@@ -1376,28 +1296,29 @@ namespace SubtitleEditor
                 {
                     string ext = Path.GetExtension(sfd.FileName).ToLowerInvariant();
                     if (ext == ".ssa") ext = ".ass";
-                    string oldFormat = _file.Format;
-                    if (ext == ".ass") _file.Format = "ass";
-                    else if (ext == ".vtt") _file.Format = "vtt";
-                    else _file.Format = "srt";
+                    string oldFormat = f.Format;
+                    if (ext == ".ass") f.Format = "ass";
+                    else if (ext == ".vtt") f.Format = "vtt";
+                    else f.Format = "srt";
                     // 转换格式时清空旧格式的文件头，避免残留（如 ASS 头混入 SRT）
-                    if (_file.Format != oldFormat) _file.Header = "";
-                    _file.FilePath = sfd.FileName;
-                    string content = SubtitleIO.Serialize(_file);
-                    Encoding outEnc = _file.Encoding;
-                    bool outBom = _file.HasBom;
-                    if (outEnc == Encoding.GetEncoding(936) && _file.Format != "ass")
+                    if (f.Format != oldFormat) f.Header = "";
+                    f.FilePath = sfd.FileName;
+                    string content = SubtitleIO.Serialize(f);
+                    Encoding outEnc = f.Encoding;
+                    bool outBom = f.HasBom;
+                    if (outEnc == Encoding.GetEncoding(936) && f.Format != "ass")
                     {
                         // 转换格式时默认输出 UTF-8 BOM，兼容性更好
                         outEnc = new UTF8Encoding(false);
                         outBom = true;
                     }
-                    SubtitleIO.WriteWithEncoding(_file.FilePath, content, outEnc, outBom);
-                    _file.Dirty = false;
-                    _lastDir = Path.GetDirectoryName(_file.FilePath);
-                    Text = "字幕编辑器 v" + AppInfo.Version + " - " + Path.GetFileName(_file.FilePath);
-                    lblFile.Text = _file.FilePath;
-                    RefreshList();
+                    SubtitleIO.WriteWithEncoding(f.FilePath, content, outEnc, outBom);
+                    f.Dirty = false;
+                    _lastDir = Path.GetDirectoryName(f.FilePath);
+                    if (side == 1)
+                        Text = "字幕编辑器 v" + AppInfo.Version + " - " + Path.GetFileName(f.FilePath);
+                    lblFile.Text = f.FilePath;
+                    if (side == 1) RefreshList(); else FillList2();
                     return true;
                 }
                 catch (Exception ex)
@@ -1409,59 +1330,75 @@ namespace SubtitleEditor
             }
         }
 
-        void SaveFileAs(object sender, EventArgs e) { DoSaveAs(); }
+        void SaveFileAs(object sender, EventArgs e) { DoSaveAs(null); }
 
-        // ---------- 编辑操作 ----------
+        // ---------- 编辑操作（作用于当前活动栏：左=主字幕，右=对比字幕） ----------
+        void RefreshSide(int side)
+        {
+            if (side == 1) RefreshList(); else FillList2();
+        }
+
+        void SelectInList(int side, int idx)
+        {
+            ListView l = ListOf(side);
+            if (idx >= 0 && idx < l.Items.Count)
+            {
+                l.Items[idx].Selected = true;
+                l.Items[idx].EnsureVisible();
+            }
+        }
+
         void InsertCue(object sender, EventArgs e)
         {
-            if (_file == null) return;
-            int i = SelectedIndex();
+            int side = _activeSide;
+            SubtitleFile f = FileOf(side);
+            if (f == null) return;
+            int i = SelIndex(ListOf(side));
             Cue c;
             if (i >= 0)
             {
-                Cue prev = i > 0 ? _file.Cues[i - 1] : null;
-                long start = prev != null ? prev.End : _file.Cues[i].Start;
+                Cue prev = i > 0 ? f.Cues[i - 1] : null;
+                long start = prev != null ? prev.End : f.Cues[i].Start;
                 long end = start + 1500;
                 c = new Cue { Start = start, End = end, Text = "" };
-                _file.Cues.Insert(i + 1, c);
+                f.Cues.Insert(i + 1, c);
             }
             else
             {
-                long start = _file.Cues.Count > 0 ? _file.Cues[_file.Cues.Count - 1].End : 0;
+                long start = f.Cues.Count > 0 ? f.Cues[f.Cues.Count - 1].End : 0;
                 c = new Cue { Start = start, End = start + 1500, Text = "" };
-                _file.Cues.Add(c);
+                f.Cues.Add(c);
             }
-            _file.Dirty = true;
-            RefreshList();
-            int ni = _file.Cues.IndexOf(c);
-            if (ni >= 0 && ni < lv.Items.Count)
-            {
-                lv.Items[ni].Selected = true;
-                lv.Items[ni].EnsureVisible();
-                txtText.Focus();
-            }
+            f.Dirty = true;
+            RefreshSide(side);
+            SelectInList(side, f.Cues.IndexOf(c));
+            PaneOf(side).txtText.Focus();
         }
 
         void DeleteCue(object sender, EventArgs e)
         {
-            if (_file == null) return;
-            int i = SelectedIndex();
+            int side = _activeSide;
+            SubtitleFile f = FileOf(side);
+            if (f == null) return;
+            int i = SelIndex(ListOf(side));
             if (i < 0) return;
             if (MessageBox.Show(this, "删除第 " + (i + 1) + " 条字幕？", "字幕编辑器",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            _file.Cues.RemoveAt(i);
-            _file.Dirty = true;
-            RefreshList();
+            f.Cues.RemoveAt(i);
+            f.Dirty = true;
+            RefreshSide(side);
         }
 
         void SplitCue(object sender, EventArgs e)
         {
-            if (_file == null) return;
-            int i = SelectedIndex();
+            int side = _activeSide;
+            SubtitleFile f = FileOf(side);
+            if (f == null) return;
+            int i = SelIndex(ListOf(side));
             if (i < 0) { MessageBox.Show(this, "请先选中一条字幕。", "字幕编辑器"); return; }
-            Cue c = _file.Cues[i];
+            Cue c = f.Cues[i];
             string text = c.Text;
-            int caret = txtText.SelectionStart;
+            int caret = PaneOf(side).txtText.SelectionStart;
             if (caret <= 0 || caret >= text.Length) caret = text.Length / 2;
             string t1 = text.Substring(0, caret);
             string t2 = text.Substring(caret);
@@ -1474,40 +1411,46 @@ namespace SubtitleEditor
             Cue c2 = new Cue { Start = mid, End = c.End, Text = t2 };
             c.Text = t1;
             c.End = mid;
-            _file.Cues.Insert(i + 1, c2);
-            _file.Dirty = true;
-            RefreshList();
+            f.Cues.Insert(i + 1, c2);
+            f.Dirty = true;
+            RefreshSide(side);
         }
 
         void MergeCue(object sender, EventArgs e)
         {
-            if (_file == null) return;
-            int i = SelectedIndex();
-            if (i < 0 || i + 1 >= _file.Cues.Count)
+            int side = _activeSide;
+            SubtitleFile f = FileOf(side);
+            if (f == null) return;
+            int i = SelIndex(ListOf(side));
+            if (i < 0 || i + 1 >= f.Cues.Count)
             {
                 MessageBox.Show(this, "请选中一条字幕（且后面还有下一条）。", "字幕编辑器");
                 return;
             }
-            Cue a = _file.Cues[i], b = _file.Cues[i + 1];
+            Cue a = f.Cues[i], b = f.Cues[i + 1];
             a.Text = a.Text + "\n" + b.Text;
             a.End = Math.Max(a.End, b.End);
-            _file.Cues.RemoveAt(i + 1);
-            _file.Dirty = true;
-            RefreshList();
+            f.Cues.RemoveAt(i + 1);
+            f.Dirty = true;
+            RefreshSide(side);
         }
 
         void SortCues(object sender, EventArgs e)
         {
-            if (_file == null || _file.Cues.Count < 2) return;
-            _file.Cues.Sort(delegate(Cue x, Cue y) { return x.Start.CompareTo(y.Start); });
-            _file.Dirty = true;
-            RefreshList();
+            int side = _activeSide;
+            SubtitleFile f = FileOf(side);
+            if (f == null || f.Cues.Count < 2) return;
+            f.Cues.Sort(delegate(Cue x, Cue y) { return x.Start.CompareTo(y.Start); });
+            f.Dirty = true;
+            RefreshSide(side);
         }
 
         void CheckOverlap(object sender, EventArgs e)
         {
-            if (_file == null) return;
-            List<Cue> sorted = new List<Cue>(_file.Cues);
+            int side = _activeSide;
+            SubtitleFile f = FileOf(side);
+            if (f == null) return;
+            List<Cue> sorted = new List<Cue>(f.Cues);
             sorted.Sort(delegate(Cue x, Cue y) { return x.Start.CompareTo(y.Start); });
             List<string> problems = new List<string>();
             for (int i = 0; i + 1 < sorted.Count && problems.Count < 5; i++)
@@ -1515,7 +1458,7 @@ namespace SubtitleEditor
                 if (sorted[i].End > sorted[i + 1].Start)
                 {
                     problems.Add(string.Format("第 {0} 条结束于 {1}，与第 {2} 条（开始 {3}）重叠",
-                        i + 1, T.Fmt(_file, sorted[i].End), i + 2, T.Fmt(_file, sorted[i + 1].Start)));
+                        i + 1, T.Fmt(f, sorted[i].End), i + 2, T.Fmt(f, sorted[i + 1].Start)));
                 }
             }
             if (problems.Count == 0)
@@ -1529,25 +1472,27 @@ namespace SubtitleEditor
 
         void ShiftTime(int dir)
         {
-            if (_file == null) return;
+            int side = _activeSide;
+            SubtitleFile f = FileOf(side);
+            if (f == null) return;
             long delta = dir * (long)nudShift.Value;
-            int i = SelectedIndex();
+            int i = SelIndex(ListOf(side));
             if (i >= 0)
             {
-                Cue c = _file.Cues[i];
+                Cue c = f.Cues[i];
                 c.Start = Math.Max(0, c.Start + delta);
                 c.End = Math.Max(0, c.End + delta);
             }
             else
             {
-                foreach (Cue c in _file.Cues)
+                foreach (Cue c in f.Cues)
                 {
                     c.Start = Math.Max(0, c.Start + delta);
                     c.End = Math.Max(0, c.End + delta);
                 }
             }
-            _file.Dirty = true;
-            RefreshList();
+            f.Dirty = true;
+            RefreshSide(side);
         }
 
         void UpdateStatus()
@@ -1565,8 +1510,159 @@ namespace SubtitleEditor
 
         void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (!ConfirmDiscard()) { e.Cancel = true; return; }
+            if (!ConfirmDiscardFor(1) || !ConfirmDiscardFor(2)) { e.Cancel = true; return; }
             SaveConfig();
+        }
+
+        // ---------- 下方编辑面板（左/右各一套，与上方两栏一一对应） ----------
+        class DetailPane : Panel
+        {
+            public readonly MainForm Owner;
+            public readonly int Side;
+            public readonly ListView List;
+            public TextBox txtStart, txtEnd, txtText;
+            public Panel preview;
+            Label lblDur;
+
+            public DetailPane(MainForm owner, int side, ListView list)
+            {
+                Owner = owner;
+                Side = side;
+                List = list;
+                Dock = DockStyle.Fill;
+                Padding = new Padding(8, 6, 8, 6);
+
+                Label l1 = new Label { Text = "开始:", Location = new Point(10, 12), AutoSize = true };
+                txtStart = new TextBox { Location = new Point(55, 9), Width = 105 };
+                Label l2 = new Label { Text = "结束:", Location = new Point(170, 12), AutoSize = true };
+                txtEnd = new TextBox { Location = new Point(210, 9), Width = 105 };
+                Label l3 = new Label { Text = "时长:", Location = new Point(325, 12), AutoSize = true };
+                lblDur = new Label { Location = new Point(365, 12), AutoSize = true, ForeColor = Color.DimGray };
+                Label l4 = new Label { Text = "字幕内容:", Location = new Point(10, 44), AutoSize = true };
+                txtText = new MultilineTextBox
+                {
+                    Location = new Point(10, 64),
+                    Multiline = true,
+                    ScrollBars = ScrollBars.Vertical,
+                    AcceptsTab = true,
+                    WordWrap = true
+                };
+                // 特效预览（像播放器一样渲染 ASS/SSA 特效）
+                preview = new Panel
+                {
+                    BackColor = Color.Black,
+                    Size = new Size(240, 120)
+                };
+                preview.Paint += Preview_Paint;
+
+                Controls.Add(l1); Controls.Add(txtStart);
+                Controls.Add(l2); Controls.Add(txtEnd);
+                Controls.Add(l3); Controls.Add(lblDur);
+                Controls.Add(l4); Controls.Add(txtText);
+                Controls.Add(preview);
+
+                txtStart.TextChanged += Detail_TimeChanged;
+                txtEnd.TextChanged += Detail_TimeChanged;
+                txtText.TextChanged += Detail_TextChanged;
+                Enter += delegate { Owner.SetActiveSide(Side); };
+                Resize += delegate { LayoutControls(); };
+                LayoutControls();
+            }
+
+            SubtitleFile F { get { return Owner.FileOf(Side); } }
+
+            void LayoutControls()
+            {
+                int w = ClientSize.Width, h = ClientSize.Height;
+                int pw = Math.Min(240, Math.Max(110, w / 3));
+                int ph = Math.Max(40, h - 74);
+                preview.Size = new Size(pw, ph);
+                preview.Location = new Point(Math.Max(10, w - pw - 12), 64);
+                txtText.Size = new Size(Math.Max(80, preview.Left - 20), ph);
+            }
+
+            public void LoadDetail()
+            {
+                Owner._loading = true;
+                SubtitleFile f = F;
+                int i = Owner.SelIndex(List);
+                if (f == null || i < 0 || i >= f.Cues.Count)
+                {
+                    txtStart.Text = ""; txtEnd.Text = ""; txtText.Text = "";
+                    txtStart.Enabled = txtEnd.Enabled = txtText.Enabled = false;
+                }
+                else
+                {
+                    Cue c = f.Cues[i];
+                    txtStart.Enabled = txtEnd.Enabled = txtText.Enabled = true;
+                    txtStart.Text = T.Fmt(f, c.Start);
+                    txtEnd.Text = T.Fmt(f, c.End);
+                    txtText.Text = c.Text;
+                }
+                UpdateDuration();
+                Owner._loading = false;
+                preview.Invalidate();
+            }
+
+            void UpdateDuration()
+            {
+                SubtitleFile f = F;
+                int i = Owner.SelIndex(List);
+                if (f == null || i < 0 || i >= f.Cues.Count) { lblDur.Text = ""; return; }
+                Cue c = f.Cues[i];
+                long d = c.End - c.Start;
+                if (d < 0) d = 0;
+                lblDur.Text = string.Format("{0:00}:{1:00}.{2:000}",
+                    d / 60000 % 100, d / 1000 % 60, d % 1000);
+            }
+
+            void Detail_TimeChanged(object sender, EventArgs e)
+            {
+                if (Owner._loading) return;
+                SubtitleFile f = F;
+                if (f == null) return;
+                int i = Owner.SelIndex(List);
+                if (i < 0 || i >= f.Cues.Count) return;
+                Cue c = f.Cues[i];
+                bool changed = false;
+                long s, en;
+                if (T.TryParseSrt(txtStart.Text, out s) || T.TryParseAss(txtStart.Text, out s))
+                {
+                    if (s != c.Start) { c.Start = s; changed = true; }
+                }
+                if (T.TryParseSrt(txtEnd.Text, out en) || T.TryParseAss(txtEnd.Text, out en))
+                {
+                    if (en < c.Start) en = c.Start;
+                    if (en != c.End) { c.End = en; changed = true; }
+                }
+                if (changed)
+                {
+                    f.Dirty = true;
+                    ListViewItem it = List.Items[i];
+                    it.SubItems[1].Text = T.Fmt(f, c.Start);
+                    it.SubItems[2].Text = T.Fmt(f, c.End);
+                    UpdateDuration();
+                    Owner.UpdateStatus();
+                }
+            }
+
+            void Detail_TextChanged(object sender, EventArgs e)
+            {
+                if (Owner._loading) return;
+                SubtitleFile f = F;
+                if (f == null) return;
+                int i = Owner.SelIndex(List);
+                if (i < 0 || i >= f.Cues.Count) return;
+                f.Cues[i].Text = txtText.Text;
+                f.Dirty = true;
+                List.Items[i].SubItems[3].Text = MainForm.FirstLine(txtText.Text);
+                preview.Invalidate();
+            }
+
+            void Preview_Paint(object sender, PaintEventArgs e)
+            {
+                Owner.PaintPreview(preview, Side, e);
+            }
         }
 
         // ---------- 便携配置（exe 同目录 ini） ----------
@@ -1683,10 +1779,25 @@ namespace SubtitleEditor
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            MainForm form = new MainForm();
-            if (args.Length >= 1 && File.Exists(args[0]))
-                form.OpenPath(args[0]);
-            Application.Run(form);
+            try
+            {
+                MainForm form = new MainForm();
+                if (args.Length >= 1 && File.Exists(args[0]))
+                    form.OpenPath(args[0]);
+                Application.Run(form);
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    File.WriteAllText(
+                        Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "startup-error.log"),
+                        DateTime.Now.ToString("s") + "\r\n" + ex);
+                }
+                catch { }
+                MessageBox.Show(ex.Message, "字幕编辑器启动失败",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
     }
 }
