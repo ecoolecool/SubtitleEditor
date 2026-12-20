@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.2.2";
+        public const string Version = "1.2.3";
     }
 
     // ---------------- 数据模型 ----------------
@@ -415,6 +415,7 @@ namespace SubtitleEditor
         private MenuStrip menu;
         private ToolStrip toolstrip;
         private SplitContainer _split;
+        private Panel _preview;
         private string _lastDir = null;
 
         public MainForm()
@@ -598,7 +599,7 @@ namespace SubtitleEditor
             txtText = new MultilineTextBox
             {
                 Location = new Point(10, 64),
-                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left,
                 Multiline = true,
                 ScrollBars = ScrollBars.Vertical,
                 AcceptsTab = true,
@@ -607,17 +608,34 @@ namespace SubtitleEditor
             txtStart.TextChanged += Detail_TimeChanged;
             txtEnd.TextChanged += Detail_TimeChanged;
             txtText.TextChanged += Detail_TextChanged;
+            // 右下：特效预览面板（像播放器一样渲染 ASS/SSA 特效）
+            _preview = new Panel
+            {
+                BackColor = Color.Black,
+                Location = new Point(640, 64),
+                Size = new Size(340, 160),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Right
+            };
+            _preview.Paint += Preview_Paint;
             detail.Controls.Add(l1); detail.Controls.Add(txtStart);
             detail.Controls.Add(l2); detail.Controls.Add(txtEnd);
             detail.Controls.Add(l3); detail.Controls.Add(lblDur);
             detail.Controls.Add(l4); detail.Controls.Add(txtText);
+            detail.Controls.Add(_preview);
             split.Panel2.Controls.Add(detail);
             split.Panel2.Resize += delegate
             {
+                int w = split.Panel2.ClientSize.Width;
+                int h = split.Panel2.ClientSize.Height;
+                if (_preview != null)
+                {
+                    _preview.Location = new Point(w - 340 - 12, 64);
+                    _preview.Size = new Size(340, Math.Max(40, h - 74));
+                }
                 if (txtText != null)
                 {
-                    txtText.Size = new Size(split.Panel2.ClientSize.Width - 20,
-                        Math.Max(40, split.Panel2.ClientSize.Height - 74));
+                    int tw = _preview != null ? _preview.Left - 20 : w - 20;
+                    txtText.Size = new Size(tw, Math.Max(40, h - 74));
                 }
             };
 
@@ -633,6 +651,203 @@ namespace SubtitleEditor
             ss.Items.Add(lblFile);
             ss.Items.Add(lblStatus);
             Controls.Add(ss);
+        }
+
+        // ---------- 特效预览 ----------
+        private class PreviewStyle
+        {
+            public Color Color = Color.White;
+            public bool Bold, Italic, Underline, Strike;
+            public float Size = 20;
+            public string FontName = "Microsoft YaHei";
+            public int Blur = 0;
+            public int Align = 2; // ASS \an 1-9，默认 2（下中）
+        }
+
+        void Preview_Paint(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            Rectangle clip = _preview.ClientRectangle;
+            using (SolidBrush cb = new SolidBrush(Color.FromArgb(110, 110, 110)))
+                g.DrawString("特效预览", this.Font, cb, 6, 4);
+            if (_file == null) return;
+            int idx = SelectedIndex();
+            if (idx < 0 || idx >= _file.Cues.Count) return;
+            string raw = _file.Cues[idx].Text;
+            if (string.IsNullOrEmpty(raw)) return;
+
+            // 剧本分辨率（用于缩放字号/坐标）
+            float prx = 640, pry = 480;
+            if (!string.IsNullOrEmpty(_file.Header))
+            {
+                foreach (string hline in _file.Header.Replace("\r\n", "\n").Split('\n'))
+                {
+                    int p = hline.IndexOf(':');
+                    if (p < 0) continue;
+                    string key = hline.Substring(0, p).Trim();
+                    float fv;
+                    if (key == "PlayResX" && float.TryParse(hline.Substring(p + 1).Trim(), out fv) && fv > 0) prx = fv;
+                    else if (key == "PlayResY" && float.TryParse(hline.Substring(p + 1).Trim(), out fv) && fv > 0) pry = fv;
+                }
+            }
+            float scale = Math.Min(clip.Width / prx, clip.Height / pry);
+            if (scale <= 0) scale = 0.2f;
+
+            // 拆行并解析每行的覆盖标签
+            string[] rawLines = raw.Replace("\r\n", "\n").Replace("\r", "\n")
+                .Replace("\\N", "\n").Replace("\\n", "\n").Split('\n');
+            List<PreviewStyle> styles = new List<PreviewStyle>();
+            List<string> plains = new List<string>();
+            foreach (string ln in rawLines)
+            {
+                PreviewStyle st = new PreviewStyle();
+                StringBuilder plain = new StringBuilder();
+                int i2 = 0;
+                while (i2 < ln.Length)
+                {
+                    char ch = ln[i2];
+                    if (ch == '{')
+                    {
+                        int close = ln.IndexOf('}', i2);
+                        if (close < 0) { plain.Append(ln.Substring(i2)); break; }
+                        ApplyAssTags(ln.Substring(i2 + 1, close - i2 - 1), st);
+                        i2 = close + 1;
+                    }
+                    else if (ch == '\\' && i2 + 1 < ln.Length)
+                    {
+                        if (ln[i2 + 1] == 'h' || ln[i2 + 1] == 'H') plain.Append(' ');
+                        else plain.Append(ln[i2 + 1]);
+                        i2 += 2;
+                    }
+                    else { plain.Append(ch); i2++; }
+                }
+                styles.Add(st);
+                plains.Add(plain.ToString());
+            }
+
+            // 字体与总高度
+            int n = plains.Count;
+            Font[] fonts = new Font[n];
+            float[] heights = new float[n];
+            float totalH = 0;
+            for (int k = 0; k < n; k++)
+            {
+                float fs = styles[k].Size * scale;
+                if (fs < 6) fs = 6;
+                FontStyle fst = FontStyle.Regular;
+                if (styles[k].Bold) fst |= FontStyle.Bold;
+                if (styles[k].Italic) fst |= FontStyle.Italic;
+                try { fonts[k] = new Font(styles[k].FontName, fs, fst); }
+                catch { fonts[k] = new Font("Microsoft YaHei", fs, fst); }
+                heights[k] = fs * 1.45f;
+                totalH += heights[k];
+            }
+
+            // 垂直位置（按第一行的 \an 行）
+            int row = (styles[0].Align - 1) / 3; // 0 下 1 中 2 上
+            float pad = 10;
+            float y;
+            if (row == 0) y = clip.Height - totalH - pad;
+            else if (row == 1) y = (clip.Height - totalH) / 2;
+            else y = pad + 16;
+            if (y < 20) y = 20;
+
+            for (int k = 0; k < n; k++)
+            {
+                string text = plains[k];
+                if (text.Length == 0) { y += heights[k]; continue; }
+                SizeF sz = g.MeasureString(text, fonts[k], clip.Width - 8);
+                float lx;
+                int col = (styles[k].Align - 1) % 3; // 0 左 1 中 2 右
+                if (col == 0) lx = 8;
+                else if (col == 1) lx = (clip.Width - sz.Width) / 2;
+                else lx = clip.Width - sz.Width - 8;
+                if (lx < 2) lx = 2;
+                DrawStyledText(g, text, fonts[k], styles[k], lx, y, sz.Width, scale);
+                y += heights[k];
+            }
+        }
+
+        void DrawStyledText(Graphics g, string text, Font font, PreviewStyle st, float x, float y, float w, float scale)
+        {
+            if (st.Blur > 0)
+            {
+                // 模糊近似：四周低透明度副本模拟光晕
+                float r = Math.Min(st.Blur, 8) * scale * 0.6f;
+                if (r < 1) r = 1;
+                for (int a = 0; a < 8; a++)
+                {
+                    double ang = a * Math.PI / 4;
+                    using (SolidBrush gb = new SolidBrush(Color.FromArgb(45, st.Color)))
+                        g.DrawString(text, font, gb, x + (float)Math.Cos(ang) * r, y + (float)Math.Sin(ang) * r);
+                }
+            }
+            using (SolidBrush b = new SolidBrush(st.Color))
+                g.DrawString(text, font, b, x, y);
+            float th = font.Size * 1.45f;
+            using (Pen p = new Pen(st.Color))
+            {
+                if (st.Underline)
+                    g.DrawLine(p, x, y + th - 1, x + w, y + th - 1);
+                if (st.Strike)
+                    g.DrawLine(p, x, y + th / 2, x + w, y + th / 2);
+            }
+        }
+
+        void ApplyAssTags(string group, PreviewStyle st)
+        {
+            string[] tags = group.Split('\\');
+            foreach (string t in tags)
+            {
+                if (t.Length < 2) continue;
+                int iv;
+                float fv;
+                if (t.StartsWith("blur") && t.Length > 4 && int.TryParse(t.Substring(4), out iv)) st.Blur = iv;
+                else if (t.StartsWith("be") && t.Length > 2 && int.TryParse(t.Substring(2), out iv)) st.Blur = iv;
+                else if (t.StartsWith("an") && t.Length == 3 && int.TryParse(t.Substring(2), out iv) && iv >= 1 && iv <= 9) st.Align = iv;
+                else if (t.StartsWith("fs") && t.Length > 2 && float.TryParse(t.Substring(2), out fv) && fv > 0) st.Size = fv;
+                else if (t.StartsWith("fn") && t.Length > 2) st.FontName = t.Substring(2);
+                else if (t.StartsWith("c&H") && t.Length >= 9)
+                {
+                    Color c = ParseAssColor(t, 3);
+                    if (c != Color.Empty) st.Color = c;
+                }
+                else if (t.StartsWith("1c&H") && t.Length >= 10)
+                {
+                    Color c = ParseAssColor(t, 4);
+                    if (c != Color.Empty) st.Color = c;
+                }
+                else if (t.StartsWith("b") && IsAssFlag(t, out iv)) st.Bold = iv != 0;
+                else if (t.StartsWith("i") && IsAssFlag(t, out iv)) st.Italic = iv != 0;
+                else if (t.StartsWith("u") && IsAssFlag(t, out iv)) st.Underline = iv != 0;
+                else if (t.StartsWith("s") && IsAssFlag(t, out iv)) st.Strike = iv != 0;
+                // 其余标签（\pos \move \fr \fad \t 等）预览中忽略
+            }
+        }
+
+        static bool IsAssFlag(string t, out int v)
+        {
+            v = 0;
+            if (t.Length < 2) return false;
+            char c = t[1];
+            if ((c >= '0' && c <= '9') || c == '-')
+                return int.TryParse(t.Substring(1, 1), out v);
+            return false;
+        }
+
+        static Color ParseAssColor(string t, int start)
+        {
+            // ASS 颜色格式 &HBBGGRR&
+            try
+            {
+                string hex = t.Substring(start + 1, 6);
+                int bb = Convert.ToInt32(hex.Substring(0, 2), 16);
+                int gg = Convert.ToInt32(hex.Substring(2, 2), 16);
+                int rr = Convert.ToInt32(hex.Substring(4, 2), 16);
+                return Color.FromArgb(rr, gg, bb);
+            }
+            catch { return Color.Empty; }
         }
 
         // ---------- 列表刷新 ----------
@@ -704,6 +919,7 @@ namespace SubtitleEditor
             }
             UpdateDurationLabel();
             _loading = false;
+            if (_preview != null) _preview.Invalidate();
         }
 
         void UpdateDurationLabel()
@@ -760,6 +976,7 @@ namespace SubtitleEditor
             _file.Cues[i].Text = txtText.Text;
             _file.Dirty = true;
             lv.Items[i].SubItems[3].Text = FirstLine(txtText.Text);
+            if (_preview != null) _preview.Invalidate();
         }
 
         void Lv_KeyDown(object sender, KeyEventArgs e)
