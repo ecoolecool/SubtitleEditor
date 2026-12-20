@@ -13,7 +13,7 @@ namespace SubtitleEditor
     // 版本号：每次修改后运行 release.ps1 自动更新并同步 GitHub
     public static class AppInfo
     {
-        public const string Version = "1.2.0";
+        public const string Version = "1.2.1";
     }
 
     // ---------------- 数据模型 ----------------
@@ -496,6 +496,12 @@ namespace SubtitleEditor
             toolstrip = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden };
             toolstrip.Items.Add(Tb("打开", OpenFile));
             toolstrip.Items.Add(Tb("保存", SaveFile));
+            toolstrip.Items.Add(Tb("另存为", SaveFileAs));
+            ToolStripDropDownButton conv = new ToolStripDropDownButton("格式转换");
+            conv.DropDownItems.Add(new ToolStripMenuItem("转存为 SRT...", null, delegate { DoSaveAs("srt"); }));
+            conv.DropDownItems.Add(new ToolStripMenuItem("转存为 ASS/SSA...", null, delegate { DoSaveAs("ass"); }));
+            conv.DropDownItems.Add(new ToolStripMenuItem("转存为 WebVTT...", null, delegate { DoSaveAs("vtt"); }));
+            toolstrip.Items.Add(conv);
             toolstrip.Items.Add(new ToolStripSeparator());
             toolstrip.Items.Add(Tb("插入", InsertCue));
             toolstrip.Items.Add(Tb("删除", DeleteCue));
